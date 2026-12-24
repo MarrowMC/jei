@@ -2025,6 +2025,28 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 edit_r,
                 marrow.EDIT_FLAG_BORDERLESS,
             )
+            // `edit_r` is inset inside `search_r` for padding, so catch clicks on the outer rim
+            // after `text_edit` (so `text_edit`'s outside-click blur does not undo focus) and
+            // request focus with the qualified widget ID hash; `search_refocus_clicked` keeps
+            // focus pending across the next `begin_frame` until `text_edit` promotes it.
+            if use_inset && !sres.hovered && marrow.Ui.hit_test(search_r) && !marrow.Ui.hit_test(edit_r) {
+                let rim_i: marrow.Interaction = marrow.Ui.sense(
+                    "jei.overlay.search.rim",
+                    marrow.UiRole.Panel,
+                    "",
+                    search_r,
+                )
+                if rim_i.clicked || rim_i.right_clicked || rim_i.double_clicked {
+                    marrow.Ui.set_focus(jhk_search_widget_focus_id())
+                    search_refocus_clicked = true
+                }
+                if rim_i.right_clicked {
+                    sense_rc = true
+                }
+                if rim_i.double_clicked {
+                    sense_dc = true
+                }
+            }
             let eff_rc: bool = sense_rc || sres.right_clicked
             let eff_dc: bool = sense_dc || sres.double_clicked
             let eff_focused: bool = sres.focused || (search_refocus_clicked && !sres.submitted)

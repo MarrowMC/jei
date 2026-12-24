@@ -1554,10 +1554,18 @@ priv fn jhk_is_marrow_screen_open_ex(
     self_modal: marrow.Rect,
     self_cfg: marrow.Rect,
 ) -> bool needs { marrow.Core, marrow.Ui } {
-    if marrow.Ui.gui_screen_id() != 0u32
-        || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, ""))
-    {
+    if marrow.Ui.gui_screen_id() != 0u32 {
         return true
+    }
+    let ms_raw: str = marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")
+    if jhk_cfg_is_truthy(ms_raw) {
+        return true
+    }
+    // When a host screen is open and the host explicitly reports `ui.marrow_screen_open = "0"`
+    // (such as ChatScreen, OptionsScreen, or DeathScreen), do not let a stale prior-frame
+    // centered exclusion spoof a Marrow screen.
+    if marrow.Ui.gui_screen_open() && jhk_cfg_is_falsy(ms_raw) {
+        return false
     }
     // Some Marrow screens (such as Ender IO Alloy Smelter, screen ID 0) report gui_screen_id == 0
     // while registering a centered HUD exclusion panel.
@@ -2173,6 +2181,19 @@ priv fn jhk_inspect_set_search_query(query: str) needs { marrow.Save } {
         }
         .Busy => {}
         .Missing => {}
+    }
+}
+
+priv fn jhk_inspect_search_has_selection() -> bool needs { marrow.Save } {
+    match jhk_try_claim_existing() {
+        .Ready { handle, persisted, slot } => {
+            let box_val: JhkLiveBox = move slot
+            let has_sel: bool = input.TextEditController.has_selection(box_val.state.search_edit)
+            jhk_release_live_box(handle, persisted, move box_val)
+            has_sel
+        }
+        .Busy => false
+        .Missing => false
     }
 }
 
@@ -4236,7 +4257,10 @@ priv fn jhk_dispatch_cfg_keybinds(
                 let typing: bool = box_val.state.key_focus == KeyFocus.TextInput
                 let has_cmd_mod: bool = (want_m & JHK_CMD_MOD_MASK) != 0u8
                 let allow: bool = if i == JHK_KB_PREV_SEARCH || i == JHK_KB_NEXT_SEARCH {
-                    typing
+                    // `Ui.text_edit` consumes `KEY_UP` and `KEY_DOWN` without Ctrl/Alt/Super
+                    // directly when it owns search focus; preserve rebound keys and the
+                    // `sdk_search_owned == false` fallback.
+                    typing && !(box_val.sdk_search_owned && !has_cmd_mod && (code == marrow.KEY_UP || code == marrow.KEY_DOWN))
                 } else if i == JHK_KB_TOGGLE_OVERLAY || i == JHK_KB_FOCUS_SEARCH || i == JHK_KB_CLEAR_SEARCH {
                     true
                 } else if i == JHK_KB_CLOSE_RECIPE_GUI {
@@ -4252,11 +4276,12 @@ priv fn jhk_dispatch_cfg_keybinds(
                             let _: bool = jhk_dismiss_search_focus(mut box_val)
                         }
                     } else if i == JHK_KB_FOCUS_SEARCH {
-                        if search_visible {
+                        // Skip re-staging when `Ui.text_edit` already owns focus so `Ctrl+F`
+                        // cannot open a 1-frame double-fire window or undo a runtime Escape blur.
+                        if search_visible && !box_val.sdk_search_owned {
                             box_val.state.key_focus = KeyFocus.TextInput
                             box_val.state.pending_blur_search = false
                             box_val.search_focus_from_key = true
-                            box_val.sdk_search_owned = false
                             marrow.Ui.set_focus(jhk_search_widget_focus_id())
                         }
                     } else if i == JHK_KB_SHOW_RECIPES {
@@ -4795,6 +4820,11 @@ priv fn jhk_fit_count(avail: f32, step: f32) -> u32 {
     }
     let n: f32 = std.f32.floor(avail / step)
     if !(n > 0.0f32) { 0u32 } else { n.to_u32() }
+}
+
+priv fn jhk_has_auth_blob() -> bool needs { marrow.Save } {
+    let buf: [u8; 4] = [0u8; 4]
+    marrow.Save.load_blob(JEI_SAVE_KEY_AUTH, mut buf) >= JEI_AUTH_BLOB_BYTES.to_i64()
 }
 
 priv fn jhk_read_auth() -> JeiNetAuth needs { marrow.Save } {
@@ -5953,7 +5983,11 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                     cancel_other = true
                 }
             } else if cn > 0u32 && cn != prev_cn {
-                if (text_focused || capturing) && (mods & JHK_CMD_MOD_MASK) == 0u8 {
+                // Cancel typed characters while JEI owns text input, including AltGr (Ctrl+Alt)
+                // and Alt/Option-composed characters; only skip pure Ctrl (no Alt) and Super.
+                let is_pure_ctrl: bool = (mods & marrow.MOD_CTRL) != 0u8 && (mods & marrow.MOD_ALT) == 0u8
+                let has_super: bool = (mods & marrow.MOD_SUPER) != 0u8
+                if (text_focused || capturing) && !is_pure_ctrl && !has_super {
                     cancel_other = true
                 }
             } else if capturing {
@@ -6146,6 +6180,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 && !any_modal
                 && !box_val.config_screen.open
                 && box_val.state.key_focus != KeyFocus.TextInput
+                && !box_val.sdk_search_owned
             let want_hotbar: bool = interactive_surface
                 && !creative_search_active
                 && box_val.config.cheat_to_hotbar
@@ -6285,8 +6320,14 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             } else {
                 false
             }
+            // While `Ui.text_edit` owns the focused search box, the runtime delivers `Backspace`
+            // and `Ctrl+A` directly to it; skip JEI's fallback `TextEditController` so they do
+            // not fire twice, while keeping unfocused `A` bookmarking and `Backspace` history back.
+            let sdk_owns_search: bool = box_val.sdk_search_owned
+                && (prev_focus == KeyFocus.TextInput || box_val.state.key_focus == KeyFocus.TextInput)
             if !box_val.config_screen.open
                 && !creative_search_active
+                && !sdk_owns_search
                 && (rising & JEI_KEY_BIT_A) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_TOGGLE_BOOKMARK)
             {
@@ -6302,6 +6343,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             }
             let h_bs: bool = if !box_val.config_screen.open
                 && !creative_search_active
+                && !sdk_owns_search
                 && (rising & JEI_KEY_BIT_BACKSPACE) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_RECIPE_BACK)
             {
@@ -7453,9 +7495,9 @@ priv fn jhk_apply_sdk_action(
                 let sdk_focused: bool = (act.flags & JEI_SDK_ACT_FLAG_SEARCH_FOCUSED) != 0u16
                 let submitted: bool = (act.flags & JEI_SDK_ACT_FLAG_SEARCH_SUBMIT) != 0u16
                 box_val.sdk_search_owned = sdk_focused
-                if sdk_focused {
+                if sdk_focused || submitted {
                     box_val.search_focus_from_key = false
-                } else if search_refocus_clicked && !submitted {
+                } else if search_refocus_clicked {
                     box_val.search_focus_from_key = true
                 }
                 let nf: KeyFocus = if sdk_focused || box_val.search_focus_from_key {
@@ -7465,6 +7507,9 @@ priv fn jhk_apply_sdk_action(
                 }
                 if nf != box_val.state.key_focus {
                     box_val.state.key_focus = nf
+                    changed = true
+                } else if nf == KeyFocus.Overlay && box_val.snap.search_focused {
+                    box_val.snap.search_focused = false
                     changed = true
                 }
             }
@@ -8022,6 +8067,9 @@ priv fn jhk_render_hud_frame(
         if nf != box_val.state.key_focus {
             box_val.state.key_focus = nf
             changed = true
+        } else if nf == KeyFocus.Overlay && box_val.snap.search_focused {
+            box_val.snap.search_focused = false
+            changed = true
         }
     } else if !ov_view.visible || box_val.config_screen.open {
         if box_val.config_screen.open {
@@ -8299,7 +8347,8 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
                 box_val.last_modal_rect = keep_modal
                 box_val.last_config_rect = keep_cfg
                 let cleared_hov: bool = jhk_clear_hover_on_box(mut box_val)
-                if cleared_hov {
+                let cleared_foc: bool = jhk_dismiss_search_focus(mut box_val)
+                if cleared_hov || cleared_foc {
                     box_val.snap_dirty = true
                     if !persisted {
                         let _: bool = jhk_save_live_snapshot_blob(box_val.snap)
@@ -8597,58 +8646,75 @@ priv fn jhk_eval_transfer_v2(
     }
 }
 
-priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+priv fn jhk_should_drain_shared_transfer_channels(box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Save } {
+    // When a Marrow machine screen is open, the owning mod (such as Ender IO, Mekanism,
+    // or Refined Storage) consumes `marrow:recipe_transfer` and `marrow:ghost_set` from
+    // the shared C2S ring. Do not pop those packets ahead of it.
+    if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")) {
+        return false
+    }
+    // Also yield when a non-zero Marrow screen ID is tracked without a staged JEI auth
+    // blob (covers the window before `ui.marrow_screen_open` updates).
+    if box_val.state.active_screen_id != 0u32 && !jhk_has_auth_blob() {
+        return false
+    }
+    true
+}
+
+priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let auth_loaded: bool = false
     let auth: JeiNetAuth = JeiNetAuth { can_reach: false, sender_is_op: false, cheat_enabled: false }
     let dirty: bool = false
     let buf: [u8; 128] = [0u8; 128]
 
-    let ch_xfer: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
-    let xfer_replies: Vec<(u32, net.JeiTransferResultS2c)> = Vec.new<(u32, net.JeiTransferResultS2c)>()
-    loop {
-        let .Some((sender_id, plen)) = marrow.Net.recv(ch_xfer, mut buf) else { break }
-        if !auth_loaded {
-            auth = jhk_read_auth()
-            auth_loaded = true
+    if jhk_should_drain_shared_transfer_channels(box_val) {
+        let ch_xfer: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
+        let xfer_replies: Vec<(u32, net.JeiTransferResultS2c)> = Vec.new<(u32, net.JeiTransferResultS2c)>()
+        loop {
+            let .Some((sender_id, plen)) = marrow.Net.recv(ch_xfer, mut buf) else { break }
+            if !auth_loaded {
+                auth = jhk_read_auth()
+                auth_loaded = true
+            }
+            if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES {
+                let slice: [u8] = buf[0u64..plen.to_u64()]
+                let r: net.BitReader = net.BitReader.new(slice)
+                let dec: Result<net.JeiTransferC2sV2, net.NetError> = try net.decode_jei_transfer_c2s_compat(mut r)
+                if dec is .Ok(pkt) && r.is_eof() {
+                    if auth.can_reach {
+                        let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_TRANSFER, slice)
+                        box_val.snap.c2s_processed += 1u32
+                        dirty = true
+                    }
+                    let res: net.JeiTransferResultS2c = jhk_eval_transfer_v2(box_val.state, sender_id, pkt, auth.can_reach)
+                    xfer_replies.push((sender_id, res))
+                }
+            }
         }
-        if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES {
-            let slice: [u8] = buf[0u64..plen.to_u64()]
-            let r: net.BitReader = net.BitReader.new(slice)
-            let dec: Result<net.JeiTransferC2sV2, net.NetError> = try net.decode_jei_transfer_c2s_compat(mut r)
-            if dec is .Ok(pkt) && r.is_eof() {
-                if auth.can_reach {
-                    let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_TRANSFER, slice)
+        let ri: u64 = 0u64
+        while ri < xfer_replies.len() {
+            let (sid, res): (u32, net.JeiTransferResultS2c) = xfer_replies[ri]
+            let raw_res: Vec<u8> = encode_jei_transfer_result_packet(res)
+            let _: bool = marrow.Net.send_player(sid, ch_xfer, raw_res.view_of())
+            ri += 1u64
+        }
+
+        let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
+        loop {
+            let .Some((_sid, plen)) = marrow.Net.recv(ch_ghost, mut buf) else { break }
+            if !auth_loaded {
+                auth = jhk_read_auth()
+                auth_loaded = true
+            }
+            if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES && auth.can_reach {
+                let slice: [u8] = buf[0u64..plen.to_u64()]
+                let r: net.BitReader = net.BitReader.new(slice)
+                let dec: Result<net.GhostSetC2s, net.NetError> = try net.decode_ghost_set_c2s(mut r)
+                if dec is .Ok(_) && r.is_eof() {
+                    let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_GHOST, slice)
                     box_val.snap.c2s_processed += 1u32
                     dirty = true
                 }
-                let res: net.JeiTransferResultS2c = jhk_eval_transfer_v2(box_val.state, sender_id, pkt, auth.can_reach)
-                xfer_replies.push((sender_id, res))
-            }
-        }
-    }
-    let ri: u64 = 0u64
-    while ri < xfer_replies.len() {
-        let (sid, res): (u32, net.JeiTransferResultS2c) = xfer_replies[ri]
-        let raw_res: Vec<u8> = encode_jei_transfer_result_packet(res)
-        let _: bool = marrow.Net.send_player(sid, ch_xfer, raw_res.view_of())
-        ri += 1u64
-    }
-
-    let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
-    loop {
-        let .Some((_sid, plen)) = marrow.Net.recv(ch_ghost, mut buf) else { break }
-        if !auth_loaded {
-            auth = jhk_read_auth()
-            auth_loaded = true
-        }
-        if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES && auth.can_reach {
-            let slice: [u8] = buf[0u64..plen.to_u64()]
-            let r: net.BitReader = net.BitReader.new(slice)
-            let dec: Result<net.GhostSetC2s, net.NetError> = try net.decode_ghost_set_c2s(mut r)
-            if dec is .Ok(_) && r.is_eof() {
-                let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_GHOST, slice)
-                box_val.snap.c2s_processed += 1u32
-                dirty = true
             }
         }
     }
@@ -8714,8 +8780,10 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Net, m
 }
 
 /// Canonical 0-argument hook entrypoint for `HOOK_NET_C2S`.
-/// Drains queued packets on `RECIPE_TRANSFER_CHANNEL`, `GHOST_SET_CHANNEL`, and
-/// `UTILITY_CHANNEL`, decodes v1/v2 `JeiTransferC2sV2` requests via
+/// Drains queued packets on `UTILITY_CHANNEL`, plus `RECIPE_TRANSFER_CHANNEL` and
+/// `GHOST_SET_CHANNEL` when no Marrow machine screen owns them (`ui.marrow_screen_open`
+/// is not truthy and no unauthenticated non-zero screen ID is active). Decodes v1/v2
+/// `JeiTransferC2sV2` requests via
 /// `net.decode_jei_transfer_c2s_compat`, emits `PKT_JEI_TRANSFER_RESULT_S2C` replies on
 /// `RECIPE_TRANSFER_CHANNEL`, validates fail-closed `JEI_SAVE_KEY_AUTH` permissions, and
 /// executes authorized cheat-give requests through `apply_cheat_give` and `ServerCheatPolicy`.
