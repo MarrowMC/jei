@@ -1404,15 +1404,15 @@ priv fn jh_utility_kind_to_action(mut st: JeiRuntimeState, kind: JeiUtilityKind)
     }
 }
 
-priv fn jh_host_mods() -> u8 needs { marrow.Host } {
-    let m: u8 = marrow.Host.key_mods()
-    if marrow.Host.key(marrow.KEY_LEFT_CONTROL) || marrow.Host.key(marrow.KEY_RIGHT_CONTROL) {
+priv fn jh_host_mods() -> u8 needs { marrow.Input } {
+    let m: u8 = marrow.Input.mods_mask()
+    if marrow.Input.key_down(marrow.KEY_LEFT_CONTROL) || marrow.Input.key_down(marrow.KEY_RIGHT_CONTROL) {
         m = m | input.MOD_CTRL
     }
-    if marrow.Host.key(marrow.KEY_LEFT_SHIFT) || marrow.Host.key(marrow.KEY_RIGHT_SHIFT) {
+    if marrow.Input.key_down(marrow.KEY_LEFT_SHIFT) || marrow.Input.key_down(marrow.KEY_RIGHT_SHIFT) {
         m = m | input.MOD_SHIFT
     }
-    if marrow.Host.key(marrow.KEY_LEFT_ALT) {
+    if marrow.Input.key_down(marrow.KEY_LEFT_ALT) {
         m = m | input.MOD_ALT
     }
     m
@@ -1424,8 +1424,8 @@ priv fn jh_poll_key_release(
     bind_idx: u32,
     mods: u8,
     now_ms: u64,
-) needs { marrow.Host } {
-    if !marrow.Host.key(code) && input.KeybindRegistry.is_down(kb, bind_idx) {
+) needs { marrow.Input } {
+    if !marrow.Input.key_down(code) && input.KeybindRegistry.is_down(kb, bind_idx) {
         input.KeybindRegistry.on_key_event(mut kb, code, mods, false, false, input.KeyContext.Any, now_ms)
     }
 }
@@ -1437,9 +1437,9 @@ priv fn jh_poll_key(
     mods: u8,
     text_focused: bool,
     now_ms: u64,
-) needs { marrow.Host } {
+) needs { marrow.Input } {
     jh_poll_key_release(mut kb, code, bind_idx, mods, now_ms)
-    if marrow.Host.tapped(code) {
+    if marrow.Input.key_just_pressed(code) {
         if text_focused {
             input.KeybindRegistry.on_key_event_text_focused(mut kb, code, mods, false, true, now_ms)
         } else {
@@ -2143,20 +2143,20 @@ pub fn jei_handle_key(
 
 /// Canonical `.ClientTick` hook polling `marrow.Host` keybind taps, Unicode character input
 /// (`input.TextEditController`), `F7` spawn overlay, `F9` chunk overlay, and `Escape` priority.
-pub fn jei_on_client_tick(mut st: JeiRuntimeState) needs { marrow.Host } {
-    let dt_sec: f32 = marrow.Host.dt()
+pub fn jei_on_client_tick(mut st: JeiRuntimeState) needs { marrow.Core, marrow.Input } {
+    let dt_sec: f32 = marrow.Core.dt()
     let dt_ms: u32 = if dt_sec > 0.0f32 && std.f32.is_finite(dt_sec) {
         let clamped: f32 = if dt_sec > JH_MAX_DT_SEC { JH_MAX_DT_SEC } else { dt_sec }
         (clamped * 1000.0f32 + 0.5f32).to_u32()
     } else {
         0u32
     }
-    let now_ms: u64 = marrow.Host.time_ns() / 1_000_000u64
+    let now_ms: u64 = marrow.Core.wall_time_ns() / 1_000_000u64
     let _: bool = jei_advance_tag_cycle(mut st, now_ms)
 
     let mods: u8 = jh_host_mods()
-    if jhk_cfg_is_truthy(marrow.Host.cfg(JHK_HUD_HIDDEN_CFG_KEY, ""))
-        || jhk_cfg_is_truthy(marrow.Host.cfg(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
+    if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_HUD_HIDDEN_CFG_KEY, ""))
+        || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
     {
         st.state.hovered_key = 0u64
         input.KeybindRegistry.begin_frame(mut st.state.keybinds, dt_ms, now_ms)
@@ -2171,7 +2171,7 @@ pub fn jei_on_client_tick(mut st: JeiRuntimeState) needs { marrow.Host } {
 
     if st.state.visible && text_focused {
         let cbuf: [u32; 32] = [0u32; 32]
-        let cn: u32 = marrow.Host.chars(mut cbuf)
+        let cn: u32 = marrow.Input.typed_chars(mut cbuf)
         let ci: u64 = 0u64
         while ci < cn.to_u64() {
             let _: bool = jei_handle_char(mut st, cbuf[ci])
@@ -2198,7 +2198,7 @@ pub fn jei_on_client_tick(mut st: JeiRuntimeState) needs { marrow.Host } {
         let ei: u64 = 0u64
         while ei < 16u64 {
             let ek: u32 = edit_keys[ei]
-            if marrow.Host.tapped(ek) && jh_is_text_edit_key(ek, mods) {
+            if marrow.Input.key_just_pressed(ek) && jh_is_text_edit_key(ek, mods) {
                 let _: bool = jh_apply_text_edit_key(mut st, ek, mods)
             }
             ei += 1u64
@@ -2216,14 +2216,14 @@ pub fn jei_on_client_tick(mut st: JeiRuntimeState) needs { marrow.Host } {
     let hovered: u64 = st.state.hovered_key
     let _: bool = jh_dispatch_registered_binds(mut st, mods, hovered)
     if !text_focused && mods == 0u8 {
-        if marrow.Host.tapped(marrow.KEY_F7) {
+        if marrow.Input.key_just_pressed(marrow.KEY_F7) {
             st.spawn_overlay = !st.spawn_overlay
         }
-        if marrow.Host.tapped(marrow.KEY_F9) {
+        if marrow.Input.key_just_pressed(marrow.KEY_F9) {
             st.chunk_overlay = next_chunk_overlay_mode(st.chunk_overlay)
         }
     }
-    if marrow.Host.tapped(marrow.KEY_ESCAPE) && jh_cmd_mods(mods) == 0u8 {
+    if marrow.Input.key_just_pressed(marrow.KEY_ESCAPE) && jh_cmd_mods(mods) == 0u8 {
         if jh_any_modal_open(st) {
             close_active_modal(mut st)
         } else if st.key_focus == KeyFocus.TextInput {
@@ -2824,14 +2824,14 @@ pub fn jei_on_hud_2d(mut st: JeiRuntimeState, mut ctx: ui.UiContext) {
 pub fn on_hud_2d_with_host(
     mut st: JeiRuntimeState,
     mut ctx: ui.UiContext,
-) needs { marrow.Host, marrow.Ui } {
-    if jhk_cfg_is_truthy(marrow.Host.cfg(JHK_HUD_HIDDEN_CFG_KEY, ""))
-        || jhk_cfg_is_truthy(marrow.Host.cfg(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
+) needs { marrow.Core, marrow.Ui } {
+    if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_HUD_HIDDEN_CFG_KEY, ""))
+        || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
     {
         st.state.hovered_key = 0u64
         return
     }
-    st.last_now_ms = marrow.Host.time_ns() / 1_000_000u64
+    st.last_now_ms = marrow.Core.wall_time_ns() / 1_000_000u64
     jei_on_hud_2d(mut st, mut ctx)
     if st.state.hovered_key == 0u64 {
         if marrow.Ui.hovered_ingredient() is .Some(iv) {
@@ -2867,12 +2867,12 @@ pub fn jei_encode_ghost_set_packet(pkt: net.GhostSetC2s) -> Result<Vec<u8>, net.
 
 /// Sends all queued transfer, ghost-set, and utility packets to the server via `marrow.Host`,
 /// clearing each queue slot once submitted. Returns the number of packets accepted.
-pub fn jei_flush_outbound_packets(mut st: JeiRuntimeState) -> u32 needs { marrow.Host } {
+pub fn jei_flush_outbound_packets(mut st: JeiRuntimeState) -> u32 needs { marrow.Net } {
     let sent: u32 = 0u32
     if st.pending_transfer is .Some(tpkt) {
         st.pending_transfer = .None
         let raw: Vec<u8> = jei_encode_transfer_packet(tpkt)
-        if marrow.Host.send_server(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), raw.view_of()) {
+        if marrow.Net.send_server(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), raw.view_of()) {
             sent += 1u32
         }
     }
@@ -2880,7 +2880,7 @@ pub fn jei_flush_outbound_packets(mut st: JeiRuntimeState) -> u32 needs { marrow
         st.pending_ghost = .None
         match jei_encode_ghost_set_packet(gpkt) {
             .Ok(raw) => {
-                if marrow.Host.send_server(marrow.channel_hash(GHOST_SET_CHANNEL), raw.view_of()) {
+                if marrow.Net.send_server(marrow.channel_hash(GHOST_SET_CHANNEL), raw.view_of()) {
                     sent += 1u32
                 }
             }
@@ -3295,24 +3295,24 @@ pub fn jei_on_net_c2s(
     mut session: storage.ContainerSession,
     grid_slots: [u16],
     auth: JeiNetAuth,
-) -> (Option<storage.TransferResult>, Option<UtilityAction>) needs { marrow.Host, marrow.World } {
+) -> (Option<storage.TransferResult>, Option<UtilityAction>) needs { marrow.Net, marrow.WorldRead, marrow.WorldWrite } {
     let xfer_out: Option<storage.TransferResult> = .None
     let util_out: Option<UtilityAction> = .None
     let buf: [u8; 64] = [0u8; 64]
 
-    if marrow.Host.recv(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), mut buf) is .Some((_sid, plen)) {
+    if marrow.Net.recv(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), mut buf) is .Some((_sid, plen)) {
         if plen.to_u64() <= 64u64 {
             xfer_out = on_net_c2s_transfer(st, buf[0u64..plen.to_u64()], mut session, grid_slots, auth.can_reach)
         }
     }
 
-    if marrow.Host.recv(marrow.channel_hash(GHOST_SET_CHANNEL), mut buf) is .Some((_sid, plen)) {
+    if marrow.Net.recv(marrow.channel_hash(GHOST_SET_CHANNEL), mut buf) is .Some((_sid, plen)) {
         if plen.to_u64() <= 64u64 {
             let _: Option<net.GhostSetC2s> = on_net_c2s_ghost(buf[0u64..plen.to_u64()], mut session, auth.can_reach)
         }
     }
 
-    if marrow.Host.recv(marrow.channel_hash(UTILITY_CHANNEL), mut buf) is .Some((sender_id, plen)) {
+    if marrow.Net.recv(marrow.channel_hash(UTILITY_CHANNEL), mut buf) is .Some((sender_id, plen)) {
         if plen.to_u64() == UTILITY_PKT_BYTES {
             let (status, pkt_opt): (u16, Option<UtilityPacket>) =
                 UtilityPacket.validate(buf[0u64..UTILITY_PKT_BYTES], auth.sender_is_op, auth.cheat_enabled)
@@ -3330,10 +3330,21 @@ pub fn jei_on_net_c2s(
                             let rem: i64 = count
                             let slot: u16 = 0u16
                             while slot < 36u16 && rem > 0i64 {
-                                let tr: marrow.TransferResult =
-                                    marrow.World.player_inv_transfer(sender_id, slot, rkey, rem, false)
-                                if tr.moved > 0i64 {
-                                    rem -= tr.moved
+                                let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(sender_id, slot)
+                                let can_add: i64 = if marrow.stack_handle_is_empty(cur) {
+                                    64i64
+                                } else if cur.key.bits == rkey.bits && cur.amount < 64i64 {
+                                    64i64 - cur.amount
+                                } else {
+                                    0i64
+                                }
+                                let add: i64 = if rem < can_add { rem } else { can_add }
+                                if add > 0i64 {
+                                    let next_amt: i64 = if marrow.stack_handle_is_empty(cur) { add } else { cur.amount + add }
+                                    let next_sh: marrow.StackHandle = marrow.StackHandle { key: rkey, amount: next_amt, aux_val: 0u64 }
+                                    if marrow.WorldWrite.set_player_slot(sender_id, slot, next_sh) {
+                                        rem -= add
+                                    }
                                 }
                                 slot += 1u16
                             }
@@ -3398,11 +3409,11 @@ priv fn jh_submit_overlay_lines(
 /// Emits zero GPU calls and returns `0` when both overlays are off.
 pub fn jei_on_world_render_instanced(
     st: JeiRuntimeState,
-) -> u32 needs { marrow.Host, marrow.World, marrow.Gpu } {
+) -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu } {
     if !st.spawn_overlay && st.chunk_overlay == ChunkOverlayMode.Off {
         return 0u32
     }
-    let cam: marrow.Vec3d = marrow.Host.pos()
+    let cam: marrow.Vec3d = marrow.WorldRead.player_pos(marrow.LOCAL_PLAYER_ID)
     if !std.f64.is_finite(cam.x) || !std.f64.is_finite(cam.y) || !std.f64.is_finite(cam.z)
         || std.f64.abs(cam.x) > 2_000_000_000.0f64
         || std.f64.abs(cam.y) > 2_000_000_000.0f64
@@ -3410,8 +3421,8 @@ pub fn jei_on_world_render_instanced(
     {
         return 0u32
     }
-    let dim: i32 = marrow.Host.dim()
-    let is_modern: bool = marrow.Host.mc_version() >= 11800u32
+    let dim: i32 = marrow.WorldRead.player_dim(marrow.LOCAL_PLAYER_ID)
+    let is_modern: bool = marrow.Core.mc_code() >= 11800u32
     let bx0: i32 = jh_floor_f64_i32(cam.x)
     let by0: i32 = jh_floor_f64_i32(cam.y)
     let bz0: i32 = jh_floor_f64_i32(cam.z)
@@ -3430,10 +3441,10 @@ pub fn jei_on_world_render_instanced(
                 let dy: i32 = -JH_SPAWN_SCAN_DY
                 while dy <= JH_SPAWN_SCAN_DY && off < JH_SPAWN_LINE_CAP {
                     let y: i32 = by0 + dy
-                    if marrow.World.get_block(dim, x, y, z) == 0u32
-                        && marrow.World.get_block(dim, x, y - 1i32, z) != 0u32
+                    if marrow.WorldRead.get_block(dim, x, y, z) == 0u32
+                        && marrow.WorldRead.get_block(dim, x, y - 1i32, z) != 0u32
                     {
-                        let (bl, sl): (u8, u8) = marrow.World.light_at(dim, x, y, z)
+                        let (bl, sl): (u8, u8) = marrow.WorldRead.light_at(dim, x, y, z)
                         let risk: SpawnRisk = eval_spawn_risk(bl, sl, is_modern)
                         off = emit_spawn_x_lines(x, y, z, risk, mut sbuf.view_of_mut(), off)
                     }
@@ -3518,21 +3529,21 @@ pub fn jei_load_profile(mut st: JeiRuntimeState, raw: [u8]) fails { save.SaveErr
 }
 
 /// Canonical `.WorldSave` hook writing `jei_save_profile(st)` under `save.world_save_schema_hash("jei")`.
-pub fn jei_on_world_save(st: JeiRuntimeState) -> bool needs { marrow.World } {
+pub fn jei_on_world_save(st: JeiRuntimeState) -> bool needs { marrow.Save } {
     let blob: Vec<u8> = jei_save_profile(st)
-    marrow.World.save_blob(save.world_save_schema_hash(JH_OWNER_MOD), blob.view_of())
+    marrow.Save.save_blob(save.world_save_schema_hash(JH_OWNER_MOD), blob.view_of())
 }
 
 /// Canonical `.WorldLoad` hook restoring `st` from `marrow.World.load_blob` if present and valid.
-pub fn jei_on_world_load(mut st: JeiRuntimeState) -> bool needs { marrow.World } {
+pub fn jei_on_world_load(mut st: JeiRuntimeState) -> bool needs { marrow.Save } {
     let key: u64 = save.world_save_schema_hash(JH_OWNER_MOD)
     let probe: [u8; 0] = []
-    let needed: i64 = marrow.World.load_blob(key, mut probe)
+    let needed: i64 = marrow.Save.load_blob(key, mut probe)
     if needed <= 0i64 || needed.to_u64() > MAX_JEI_STATE_TLV_BYTES {
         return false
     }
     let buf: Vec<u8> = Vec.filled<u8>(needed.to_u64(), 0u8)
-    let got: i64 = marrow.World.load_blob(key, mut buf.view_of_mut())
+    let got: i64 = marrow.Save.load_blob(key, mut buf.view_of_mut())
     if got != needed {
         return false
     }

@@ -199,7 +199,7 @@ test "utility_apply_cheat_give_rejects_over_cap" {
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let _ = marrow.sim_add_player(s, 3u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let over: CheatGiveRequest = CheatGiveRequest.new(key, 2305i64, .Inventory)
         assert apply_cheat_give(3u32, over, 64u8, op, policy) == .InvalidRequest
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(3u32, 0u16))

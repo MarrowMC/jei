@@ -934,7 +934,7 @@ test "jei_mcnt_populate_and_build_jei_clot" {
     assert jei_populate_catalog_from_mcnt(mut st, inner) == 0u32
 }
 // ---------------------------------------------------------------------------
-// SDK v2 0-argument `on_*()` hook tests (`marrow.SimHostV2`) & compact `MRC2`
+// SDK v2 0-argument `on_*()` hook tests (`marrow.SimHost`) & compact `MRC2`
 // ---------------------------------------------------------------------------
 
 priv fn jh_test_build_compact_mrcp2() -> Vec<u8> {
@@ -1082,7 +1082,7 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
     let signed_mrcp: Vec<u8> = jh_test_build_signed_mrcp()
     let k_osm: u64 = content.CanonicalKey.item("mekanism", "osmium_ingot").id_hash
 
-    // Stage viewport, DataV2 fallback recipe count, and sample MCNT asset.
+    // Stage viewport, Data fallback recipe count, and sample MCNT asset.
     let mcnt_hash: u64 = content.id_hash_full(JEI_ASSET_MCNT_PATH)
     let mcnt_copy: Vec<u8> = mcnt.clone()
     let _: ai.EntityId = marrow.sim_add_player(sim, 7u32, 0i32, marrow.Vec3d { x: 2.0f64, y: 65.0f64, z: 2.0f64 })
@@ -1095,7 +1095,7 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         s.assets.insert(mcnt_hash, move mcnt_copy)
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
 
         // 1. on_init reads MCNT from marrow.Assets and loads the 1,320 vanilla synthetic recipes.
@@ -1167,7 +1167,7 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         marrow.sim_set_key(sim, marrow.KEY_F9, false)
         on_client_tick()
 
-        // Stage camera pose and verify on_world_render_instanced submits real GpuV2.line_draw segments.
+        // Stage camera pose and verify on_world_render_instanced submits real Gpu.line_draw segments.
         let cam_blob: [u8; 28] = jei_encode_camera_pose(0i32, 2.0f64, 65.0f64, 2.0f64)
         assert marrow.Save.save_blob(JEI_SAVE_KEY_CAMERA, cam_blob)
         on_world_render_instanced()
@@ -1440,7 +1440,7 @@ test "jei_hooks_on_net_c2s_ghost_rejects_trailing_bytes" {
     let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
     let saved: [u8; 64] = [0u8; 64]
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
         let auth_blob: [u8; 4] = jei_encode_net_auth(JeiNetAuth {
@@ -1473,7 +1473,7 @@ test "jei_hooks_on_net_c2s_ghost_rejects_trailing_bytes" {
 }
 
 test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
-    // 1. SDK v2 hooks (on_hud_2d + on_client_tick) under SimHostV2.
+    // 1. SDK v2 hooks (on_hud_2d + on_client_tick) under SimHost.
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move sim)
     let k_osm: u64 = content.CanonicalKey.item("mekanism", "osmium_ingot").id_hash
@@ -1487,7 +1487,7 @@ test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
         s.gui_screen_id = 1u32
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 

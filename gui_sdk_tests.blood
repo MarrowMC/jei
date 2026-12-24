@@ -1,6 +1,6 @@
 namespace jei
 
-// Pure `marrow.SimHostV2` tests for `gui_sdk.blood`, plus targeted regression tests
+// Pure `marrow.SimHost` tests for `gui_sdk.blood`, plus targeted regression tests
 // for the `1.21.1` `brewing_stand_background.png` fallback alias (`gui_atlas_map.blood`),
 // `jg_draw_bare_slot` multi-layer `icon_uv_layers` and `debug_guis` gating (`gui.blood`),
 // and the full 40-keybind `MCNT` blob (`pack_builder.blood`).
@@ -264,7 +264,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     let v_hid: JeiSdkOverlayView = JeiSdkOverlayView.new()
     v_hid.visible = false
     let q_hid: str = ""
-    let a_hid: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_hid: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v_hid, mut q_hid)
     }
     assert a_hid.kind == .None
@@ -281,7 +281,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     v.highlight_active = true
     v.search_query = "iron"
     let q: str = "iron"
-    let a_full: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_full: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_full.page_size > 0u16 && a_full.total_pages >= 2u16
@@ -306,7 +306,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     marrow.sim_advance_frame(s)
     v.extra_exclusions.push(marrow.rect(200.0f32, 60.0f32, 340.0f32, 180.0f32))
     v.debug_guis = true
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
@@ -322,7 +322,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     v.debug_guis = false
     jsdkt_set_pointer(s, full_rect.x + 20.0f32, full_rect.y + 40.0f32)
     jsdkt_set_scroll(s, -1.0f32)
-    let a_wheel: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_wheel: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_wheel.kind == .OverlayPage
@@ -335,7 +335,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     jsdkt_set_pointer(s, -10.0f32, -10.0f32)
     jsdkt_right_click(s, "jei.overlay.search")
     marrow.sim_set_hovered(s, "jei.overlay.slot.0")
-    let a_clr: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_clr: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_clr.kind == .SearchAction
@@ -352,7 +352,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     marrow.sim_advance_frame(s)
     jsdkt_set_mods(s, marrow.MOD_CTRL)
     marrow.sim_click(s, "jei.overlay.config")
-    let a_cfg: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_cfg: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_cfg.kind == .ConfigClick
@@ -361,7 +361,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     marrow.sim_advance_frame(s)
     jsdkt_set_mods(s, 0u8)
     jsdkt_double_click(s, "jei.overlay.search")
-    let a_dc: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_dc: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_dc.kind == .SearchAction
@@ -371,7 +371,7 @@ test "jsdkt_overlay_render_exclusions_wheel_edit_search_and_tooltip" {
     marrow.sim_advance_frame(s)
     jsdkt_set_pointer(s, full_rect.x + 20.0f32, full_rect.y + 40.0f32)
     jsdkt_set_scroll(s, 1.0f32)
-    let a_wrap: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_wrap: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(th, v, mut q)
     }
     assert a_wrap.kind == .OverlayPage
@@ -400,7 +400,7 @@ test "jsdkt_bookmark_overlay_items_recipes_collapse_and_reorder" {
 
     // Clicking recipe bookmark opens LookupRecipeBookmark.
     marrow.sim_click(s, "jei.bookmark.slot.1")
-    let a_bm: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_bm: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_bookmark_overlay_sdk(th, bv)
     }
     assert a_bm.kind == .LookupRecipeBookmark
@@ -410,7 +410,7 @@ test "jsdkt_bookmark_overlay_items_recipes_collapse_and_reorder" {
     marrow.sim_advance_frame(s)
     bv.dragging_index = 0i32
     marrow.sim_click(s, "jei.bookmark.slot.1")
-    let a_drop: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_drop: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_bookmark_overlay_sdk(th, bv)
     }
     assert a_drop.kind == .BookmarkReorder
@@ -421,7 +421,7 @@ test "jsdkt_bookmark_overlay_items_recipes_collapse_and_reorder" {
     marrow.sim_advance_frame(s)
     bv.visible = false
     marrow.sim_click(s, "jei.bookmark.toggle")
-    let a_tog: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_tog: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_bookmark_overlay_sdk(th, bv)
     }
     assert a_tog.kind == .ToggleBookmarkOverlay
@@ -475,7 +475,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
         ci += 1u32
     }
     marrow.sim_set_hovered(s, "jei.recipe.c0.transfer")
-    let a_st: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_st: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, mv)
     }
     assert a_st.page_size >= 2u16
@@ -496,7 +496,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     // 2. Category tab click emits SelectCategory.
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.tab.smelting")
-    let a_tab: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_tab: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, mv)
     }
     assert a_tab.kind == .SelectCategory
@@ -507,7 +507,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     marrow.sim_advance_frame(s)
     jsdkt_set_mods(s, marrow.MOD_SHIFT)
     marrow.sim_click(s, "jei.recipe.c0.transfer")
-    let a_tr: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_tr: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, mv)
     }
     assert a_tr.kind == .TransferRecipe
@@ -517,14 +517,14 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     // 4. LMB/RMB drill-down on recipe input/output slots.
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.out.0")
-    let a_out: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_out: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, mv)
     }
     assert a_out.kind == .ShowRecipes && a_out.target_key == 400u64
 
     marrow.sim_advance_frame(s)
     jsdkt_right_click(s, "jei.recipe.c0.in.0")
-    let a_in: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_in: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, mv)
     }
     assert a_in.kind == .ShowUses && a_in.target_key == 300u64
@@ -532,37 +532,37 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     // 4b. RecipeOptionButtons, per-recipe bookmark toggle/lookup, catalyst click, back button.
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.opt.bookmarks_first")
-    let a_ob0: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_ob0: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_ob0.kind == .ToggleSortBookmarksFirst
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.opt.craftable_first")
-    let a_ob1: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_ob1: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_ob1.kind == .ToggleSortCraftableFirst
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.bookmark")
-    let a_rbm: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_rbm: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_rbm.kind == .ToggleRecipeBookmark && a_rbm.recipe_id == 10u32
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.lookup")
-    let a_rlk: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_rlk: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_rlk.kind == .LookupRecipeBookmark && a_rlk.recipe_id == 10u32
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.catalyst.0")
-    let a_cat: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_cat: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_cat.kind == .ShowRecipes && a_cat.target_key == 50u64 && a_cat.surface == JEI_SDK_SURF_CATALYST
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.back")
-    let a_bk: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_bk: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_bk.kind == .RecipeBack
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.tabs.next")
-    let a_tn: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } { render_recipe_modal_sdk(th, mv) }
+    let a_tn: JeiGuiSdkAction = provide { marrow.SimHost(s) } { render_recipe_modal_sdk(th, mv) }
     assert a_tn.kind == .CategoryTabPage && a_tn.index == 1u32
 
     // 5. Render Smelting, Blasting, Smoking, Campfire, Brewing, Smithing, Anvil,
@@ -592,7 +592,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
         card.inputs.push(jsdkt_rslot(504u64, "In D", 1i64))
         card.outputs.push(jsdkt_rslot(601u64, "Out A", 1i64))
         lm.recipes.push(move card)
-        let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+        let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
             render_recipe_modal_sdk(th, lm)
         }
         std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
@@ -618,7 +618,7 @@ test "jsdkt_recipe_modal_all_layouts_tabs_transfer_highlight_and_stacking" {
     gc.output_tanks.push(JeiRecipeTank { label: "Hydrogen", amount_mb: 1000i64, capacity_mb: 1000i64, color_rgba: 0xE2E8F0FFu32 })
     gc.output_tanks.push(JeiRecipeTank { label: "Oxygen", amount_mb: 500i64, capacity_mb: 1000i64, color_rgba: 0x60A5FAFFu32 })
     gm.recipes.push(move gc)
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th, gm)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
@@ -638,13 +638,13 @@ test "jsdkt_inventory_highlight_and_composite_hud" {
         JeiSdkHighlightSlot { key: 10u64, rect: marrow.rect(100.0f32, 100.0f32, 16.0f32, 16.0f32), matches: true },
         JeiSdkHighlightSlot { key: 11u64, rect: marrow.rect(118.0f32, 100.0f32, 16.0f32, 16.0f32), matches: false },
     ]
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         render_inventory_highlight_sdk(false, "iron", slots)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
         assert st.surfaces.len() == 0u64
     })
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         render_inventory_highlight_sdk(true, "iron", slots)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
@@ -664,7 +664,7 @@ test "jsdkt_inventory_highlight_and_composite_hud" {
     marrow.sim_click(s, "jei.overlay.config")
     marrow.sim_click(s, "jei.recipe.close")
     let q: str = ""
-    let act: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let act: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_jei_hud_sdk(th, ov, bv, mv, slots, mut q)
     }
     assert act.kind == .CloseModal
@@ -673,102 +673,102 @@ test "jsdkt_inventory_highlight_and_composite_hud" {
     })
 }
 
-priv layer JsdktNoSpriteUi(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>): marrow.UiV2 {
+priv layer JsdktNoSpriteUi(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>): marrow.Ui {
     fn viewport() -> (f32, f32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.viewport() }
+        provide { marrow.SimHost(s) } { marrow.Ui.viewport() }
     }
     fn tokens() -> theme.ThemeTokens {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tokens() }
+        provide { marrow.SimHost(s) } { marrow.Ui.tokens() }
     }
     fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.measure_text(content, font_page, scale, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
     }
     fn line_height(font_page: u8, scale: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.line_height(font_page, scale) }
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
     }
     fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.surface(r, style) }
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
     }
     fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
     }
     fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.item(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
     }
     fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.r#region(id, r, exclude_hud) }
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
     }
     fn sprite(_sprite_key: u64, _src: marrow.Rect, _dst: marrow.Rect, _tint: u32) -> bool {
         false
     }
     fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.nine_slice(sprite_id, r, scale, tile_center, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
     }
     fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
     }
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.text_edit(id, val, placeholder, max_bytes, r, opts) }
+        provide { marrow.SimHost(s) } { marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts) }
     }
     fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense(id, role, label, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
     }
     fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense_ex(id, role, label, value, checked, enabled, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
     }
     fn hit_test(r: marrow.Rect) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hit_test(r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) }
     }
     fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
     }
     fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot_ex(id, stack, r, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
     }
     fn hovered_ingredient() -> Option<marrow.ItemView> {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hovered_ingredient() }
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
     }
     fn exclusions(mut out: [marrow.Rect]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.exclusions(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
     }
     fn drag_payload() -> marrow.DragPayload {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_payload() }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() }
     }
     fn set_drag_payload(p: marrow.DragPayload) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_drag_payload(p) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) }
     }
     fn drag_slots(mut out: [u32]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_slots(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) }
     }
     fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
     }
     fn push_clip(r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.push_clip(r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) }
     }
     fn pop_clip() {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_clip() }
+        provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() }
     }
     fn push_layer(layer: marrow.UiLayer) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(layer) }
+        provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) }
     }
     fn pop_layer() {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_layer() }
+        provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() }
     }
     fn begin_tooltip(id: str, w: f32, h: f32) -> marrow.Rect {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.begin_tooltip(id, w, h) }
+        provide { marrow.SimHost(s) } { marrow.Ui.begin_tooltip(id, w, h) }
     }
     fn tooltip(id: str, msg: str) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tooltip(id, msg) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) }
     }
     fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.scroll_offset(id, area, content_h, view_h, step_px) }
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
     }
     fn set_scroll_offset(id: str, y: f32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_scroll_offset(id, y) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) }
     }
     fn capture_mouse() {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.capture_mouse() }
+        provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() }
     }
 }
 
@@ -857,7 +857,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
         c1.outputs.push(jsdkt_rslot(202u64, "Bar", 1i64))
         mv.recipes.push(move c0)
         mv.recipes.push(move c1)
-        let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+        let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
             provide { JsdktNoSpriteUi(s) } {
                 render_recipe_modal_sdk(th_light, mv)
             }
@@ -887,7 +887,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.arrow")
-    let a_spr: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_spr: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_recipe_modal_sdk(th_light, mv_cat)
     }
     assert a_spr.kind == .SelectCategory && a_spr.category_hash == 0xCAFEu64 && a_spr.recipe_id == 88u32
@@ -897,7 +897,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.arrow")
-    let a_fb: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_fb: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_recipe_modal_sdk(th_light, mv_cat)
         }
@@ -916,7 +916,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
 
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.recipe.c0.arrow")
-    let a_gen: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let a_gen: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_recipe_modal_sdk(th_light, mv_out)
         }
@@ -937,7 +937,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
     let mv_hid: JeiSdkRecipeModalView = JeiSdkRecipeModalView.new()
     mv_hid.visible = false
     let empty_hl: [JeiSdkHighlightSlot; 0] = []
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_jei_hud_sdk(th_light, ov, bv, mv_hid, empty_hl, mut q)
         }
@@ -962,7 +962,7 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
 
     // Dark theme retains dark button 9-slices.
     marrow.sim_advance_frame(s)
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_jei_hud_sdk(th_dark, ov, bv, mv_hid, empty_hl, mut q)
         }
@@ -976,84 +976,84 @@ test "jsdkt_recipes_gui_no_empty_ids_and_clickable_arrow_and_light_buttons" {
 priv layer JsdktForcedTooltipUi(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     forced: marrow.Rect,
-): marrow.UiV2 {
-    fn viewport() -> (f32, f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.viewport() } }
-    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHostV2(s) } { marrow.UiV2.tokens() } }
+): marrow.Ui {
+    fn viewport() -> (f32, f32) { provide { marrow.SimHost(s) } { marrow.Ui.viewport() } }
+    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHost(s) } { marrow.Ui.tokens() } }
     fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.measure_text(content, font_page, scale, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
     }
     fn line_height(font_page: u8, scale: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.line_height(font_page, scale) }
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
     }
     fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.surface(r, style) }
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
     }
     fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
     }
     fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.item(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
     }
     fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.r#region(id, r, exclude_hud) }
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
     }
     fn sprite(sprite_key: u64, src: marrow.Rect, dst: marrow.Rect, tint: u32) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sprite(sprite_key, src, dst, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sprite(sprite_key, src, dst, tint) }
     }
     fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.nine_slice(sprite_id, r, scale, tile_center, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
     }
     fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
     }
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.text_edit(id, val, placeholder, max_bytes, r, opts) }
+        provide { marrow.SimHost(s) } { marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts) }
     }
     fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense(id, role, label, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
     }
     fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense_ex(id, role, label, value, checked, enabled, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
     }
-    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHostV2(s) } { marrow.UiV2.hit_test(r) } }
+    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) } }
     fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
     }
     fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot_ex(id, stack, r, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
     }
     fn hovered_ingredient() -> Option<marrow.ItemView> {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hovered_ingredient() }
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
     }
     fn exclusions(mut out: [marrow.Rect]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.exclusions(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
     }
     fn drag_payload() -> marrow.DragPayload {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_payload() }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() }
     }
     fn set_drag_payload(p: marrow.DragPayload) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_drag_payload(p) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) }
     }
     fn drag_slots(mut out: [u32]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_slots(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) }
     }
     fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
     }
-    fn push_clip(r: marrow.Rect) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_clip(r) } }
-    fn pop_clip() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_clip() } }
-    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(layer) } }
-    fn pop_layer() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_layer() } }
+    fn push_clip(r: marrow.Rect) { provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) } }
+    fn pop_clip() { provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() } }
+    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) } }
+    fn pop_layer() { provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() } }
     fn begin_tooltip(_id: str, _w: f32, _h: f32) -> marrow.Rect {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(marrow.UiLayer.Tooltip) }
+        provide { marrow.SimHost(s) } { marrow.Ui.push_layer(marrow.UiLayer.Tooltip) }
         forced
     }
-    fn tooltip(id: str, msg: str) { provide { marrow.SimHostV2(s) } { marrow.UiV2.tooltip(id, msg) } }
+    fn tooltip(id: str, msg: str) { provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) } }
     fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.scroll_offset(id, area, content_h, view_h, step_px) }
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
     }
-    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_scroll_offset(id, y) } }
-    fn capture_mouse() { provide { marrow.SimHostV2(s) } { marrow.UiV2.capture_mouse() } }
+    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) } }
+    fn capture_mouse() { provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() } }
 }
 
 test "jsdkt_tooltip_flips_inside_640x360_bottom_right_and_enderman_head_icon" {
@@ -1135,7 +1135,7 @@ test "jsdkt_tooltip_flips_inside_640x360_bottom_right_and_enderman_head_icon" {
     jsdkt_set_pointer(s, 625.0f32, 345.0f32)
     marrow.sim_set_hovered(s, "jei.overlay.slot.0")
     let q: str = ""
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_ingredient_overlay_sdk(kit_vanilla.VanillaTheme.light(), ov, mut q)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
@@ -1160,35 +1160,35 @@ test "jsdkt_tooltip_flips_inside_640x360_bottom_right_and_enderman_head_icon" {
 priv layer JsdktLayerSpyUi(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     rec: std.sync.Shared<std.sync.Mutex<Map<str, marrow.UiLayer>>>,
-): marrow.UiV2 {
-    fn viewport() -> (f32, f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.viewport() } }
-    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHostV2(s) } { marrow.UiV2.tokens() } }
+): marrow.Ui {
+    fn viewport() -> (f32, f32) { provide { marrow.SimHost(s) } { marrow.Ui.viewport() } }
+    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHost(s) } { marrow.Ui.tokens() } }
     fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.measure_text(content, font_page, scale, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
     }
     fn line_height(font_page: u8, scale: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.line_height(font_page, scale) }
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
     }
     fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.surface(r, style) }
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
     }
     fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
     }
     fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.item(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
     }
     fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.r#region(id, r, exclude_hud) }
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
     }
     fn sprite(sprite_key: u64, src: marrow.Rect, dst: marrow.Rect, tint: u32) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sprite(sprite_key, src, dst, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sprite(sprite_key, src, dst, tint) }
     }
     fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.nine_slice(sprite_id, r, scale, tile_center, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
     }
     fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
     }
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
         let cur: marrow.UiLayer = std.sync.Shared.with_mutex<marrow.SimState, marrow.UiLayer>(
@@ -1197,7 +1197,7 @@ priv layer JsdktLayerSpyUi(
         std.sync.Shared.with_mutex<Map<str, marrow.UiLayer>, ()>(rec, |mut m: Map<str, marrow.UiLayer>| {
             let _ = m.insert(id.clone(), cur)
         })
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.text_edit(id, val, placeholder, max_bytes, r, opts) }
+        provide { marrow.SimHost(s) } { marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts) }
     }
     fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
         let cur: marrow.UiLayer = std.sync.Shared.with_mutex<marrow.SimState, marrow.UiLayer>(
@@ -1206,7 +1206,7 @@ priv layer JsdktLayerSpyUi(
         std.sync.Shared.with_mutex<Map<str, marrow.UiLayer>, ()>(rec, |mut m: Map<str, marrow.UiLayer>| {
             let _ = m.insert(id.clone(), cur)
         })
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense(id, role, label, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
     }
     fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
         let cur: marrow.UiLayer = std.sync.Shared.with_mutex<marrow.SimState, marrow.UiLayer>(
@@ -1215,39 +1215,39 @@ priv layer JsdktLayerSpyUi(
         std.sync.Shared.with_mutex<Map<str, marrow.UiLayer>, ()>(rec, |mut m: Map<str, marrow.UiLayer>| {
             let _ = m.insert(id.clone(), cur)
         })
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense_ex(id, role, label, value, checked, enabled, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
     }
-    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHostV2(s) } { marrow.UiV2.hit_test(r) } }
+    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) } }
     fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
     }
     fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot_ex(id, stack, r, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
     }
     fn hovered_ingredient() -> Option<marrow.ItemView> {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hovered_ingredient() }
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
     }
     fn exclusions(mut out: [marrow.Rect]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.exclusions(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
     }
     fn drag_payload() -> marrow.DragPayload {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_payload() }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() }
     }
     fn set_drag_payload(p: marrow.DragPayload) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_drag_payload(p) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) }
     }
     fn drag_slots(mut out: [u32]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_slots(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) }
     }
     fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
     }
-    fn push_clip(r: marrow.Rect) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_clip(r) } }
-    fn pop_clip() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_clip() } }
-    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(layer) } }
-    fn pop_layer() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_layer() } }
+    fn push_clip(r: marrow.Rect) { provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) } }
+    fn pop_clip() { provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() } }
+    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) } }
+    fn pop_layer() { provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() } }
     fn begin_tooltip(id: str, w: f32, h: f32) -> marrow.Rect {
-        let r: marrow.Rect = provide { marrow.SimHostV2(s) } { marrow.UiV2.begin_tooltip(id, w, h) }
+        let r: marrow.Rect = provide { marrow.SimHost(s) } { marrow.Ui.begin_tooltip(id, w, h) }
         let cur: marrow.UiLayer = std.sync.Shared.with_mutex<marrow.SimState, marrow.UiLayer>(
             s, |mut st: marrow.SimState| -> marrow.UiLayer { st.current_layer },
         )
@@ -1256,12 +1256,12 @@ priv layer JsdktLayerSpyUi(
         })
         r
     }
-    fn tooltip(id: str, msg: str) { provide { marrow.SimHostV2(s) } { marrow.UiV2.tooltip(id, msg) } }
+    fn tooltip(id: str, msg: str) { provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) } }
     fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.scroll_offset(id, area, content_h, view_h, step_px) }
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
     }
-    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_scroll_offset(id, y) } }
-    fn capture_mouse() { provide { marrow.SimHostV2(s) } { marrow.UiV2.capture_mouse() } }
+    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) } }
+    fn capture_mouse() { provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() } }
 }
 
 priv fn jsdkt_recorded_layer(
@@ -1308,8 +1308,8 @@ test "jsdkt_recipe_modal_renders_on_popover_layer_and_preserves_search_focus" {
     //    flushes on Tooltip with balanced stacks.
     marrow.sim_set_hovered(s, "jei.recipe.c0.transfer")
     let q: str = ""
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
-        provide { marrow.UiV2 = JsdktLayerSpyUi(s, rec) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
+        provide { marrow.Ui = JsdktLayerSpyUi(s, rec) } {
             render_jei_hud_sdk(th, ov, bm, mv, empty_hl, mut q)
         }
     }
@@ -1330,7 +1330,7 @@ test "jsdkt_recipe_modal_renders_on_popover_layer_and_preserves_search_focus" {
     marrow.sim_advance_frame(s)
     marrow.sim_click(s, "jei.overlay.search")
     let q_focus: str = ""
-    let act_focus: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let act_focus: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_jei_hud_sdk(th, ov, bm, mv, empty_hl, mut q_focus)
     }
     assert act_focus.kind == .None
@@ -1344,7 +1344,7 @@ test "jsdkt_recipe_modal_renders_on_popover_layer_and_preserves_search_focus" {
     })
     marrow.sim_click(s, "jei.recipe.close")
     let q_conc: str = ""
-    let act_conc: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let act_conc: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         render_jei_hud_sdk(th, ov, bm, mv, empty_hl, mut q_conc)
     }
     assert act_conc.kind == .CloseModal
@@ -1389,7 +1389,7 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     mv_off.visible = false
     let empty_hl: [JeiSdkHighlightSlot; 0] = []
     let q: str = ""
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_jei_hud_sdk(th_light, ov, bm, mv_off, empty_hl, mut q)
         }
@@ -1453,7 +1453,7 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     mv.active_category_hash = 11u64
     let card: JeiSdkRecipeCard = JeiSdkRecipeCard.new(1u32, .Crafting)
     mv.recipes.push(move card)
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_recipe_modal_sdk(th_light, mv)
         }
@@ -1512,7 +1512,7 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     let empty_edges: [JeiDagEdge; 0] = []
     let empty_ids: [str; 0] = []
     let empty_bom: [JeiBaseSubtotal; 0] = []
-    let _: JeiDagSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiDagSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             render_dag_modal_sdk(th_light, dv, empty_pos, empty_edges, empty_ids, empty_bom, empty_ids, 1i64, false)
         }
@@ -1528,7 +1528,7 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     let q_bg: str = ""
     let blur_bg: bool = false
     let refoc_bg: bool = false
-    let _: JeiGuiSdkAction = provide { marrow.SimHostV2(s) } {
+    let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
             jsdk_render_hud_inner(th_light, ov, bm, mv_off, empty_hl, mut q_bg, mut blur_bg, false, mut refoc_bg, GridBgStyle.Background)
         }

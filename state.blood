@@ -596,10 +596,10 @@ priv fn poll_host_key(
     bind_idx: u32,
     mods: u8,
     now_ms: u64,
-) needs { marrow.Host } {
-    if marrow.Host.tapped(code) {
+) needs { marrow.Input } {
+    if marrow.Input.key_just_pressed(code) {
         input.KeybindRegistry.on_key_event(mut kb, code, mods, false, true, input.KeyContext.Gui, now_ms)
-    } else if !marrow.Host.key(code) && input.KeybindRegistry.is_down(kb, bind_idx) {
+    } else if !marrow.Input.key_down(code) && input.KeybindRegistry.is_down(kb, bind_idx) {
         input.KeybindRegistry.on_key_event(mut kb, code, mods, false, false, input.KeyContext.Gui, now_ms)
     }
 }
@@ -609,8 +609,8 @@ pub fn on_tick(
     mut st: JeiState,
     recipes: craft.RecipeIndex,
     tags: craft.TagStore,
-) needs { marrow.Host } {
-    let dt_sec: f32 = marrow.Host.dt()
+) needs { marrow.Core, marrow.Input } {
+    let dt_sec: f32 = marrow.Core.dt()
     let dt_ms: u32 = if dt_sec > 0.0f32 && std.f32.is_finite(dt_sec) {
         let ms: f64 = dt_sec.to_f64() * 1000.0f64 + 0.5f64
         if !std.f64.is_finite(ms) || ms >= 4_294_967_295.0f64 {
@@ -621,9 +621,9 @@ pub fn on_tick(
     } else {
         0u32
     }
-    let now_ms: u64 = marrow.Host.time_ns() / 1000000u64
-    let mods: u8 = if marrow.Host.key(marrow.KEY_LEFT_CONTROL) { input.MOD_CTRL } else { 0u8 }
-        | if marrow.Host.key(marrow.KEY_LEFT_SHIFT) { input.MOD_SHIFT } else { 0u8 }
+    let now_ms: u64 = marrow.Core.wall_time_ns() / 1000000u64
+    let mods: u8 = if marrow.Input.key_down(marrow.KEY_LEFT_CONTROL) { input.MOD_CTRL } else { 0u8 }
+        | if marrow.Input.key_down(marrow.KEY_LEFT_SHIFT) { input.MOD_SHIFT } else { 0u8 }
 
     input.KeybindRegistry.begin_frame(mut st.keybinds, dt_ms, now_ms)
     poll_host_key(mut st.keybinds, marrow.KEY_O, st.bind_toggle_overlay, mods, now_ms)
@@ -1065,11 +1065,11 @@ pub fn decode_transfer_packet(raw: [u8]) -> Option<TransferPlan> {
 /// Encodes `plan` and transmits it on `marrow.channel_hash("marrow:recipe_transfer")`.
 ///
 /// Returns `true` when encoding succeeded and `marrow.Host.send_server` accepted the packet.
-pub fn send_transfer_packet(plan: TransferPlan) -> bool needs { marrow.Host } {
+pub fn send_transfer_packet(plan: TransferPlan) -> bool needs { marrow.Net } {
     let .Some(bytes) = encode_transfer_packet(plan) else {
         return false
     }
-    marrow.Host.send_server(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), bytes.view_of())
+    marrow.Net.send_server(marrow.channel_hash(RECIPE_TRANSFER_CHANNEL), bytes.view_of())
 }
 
 // ---------------------------------------------------------------------------

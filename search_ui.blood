@@ -320,7 +320,7 @@ pub fn SearchSyntaxHighlighter.highlight(
     }
 }
 
-/// Renders syntax-highlighted search text at `(text_x, text_y)` using `marrow.UiV2.glyph_run`
+/// Renders syntax-highlighted search text at `(text_x, text_y)` using `marrow.Ui.glyph_run`
 /// with hard `1px` Mojangles drop shadow. Clips to `max_w` when `max_w > 0`.
 pub fn render_highlighted_search_sdk(
     hl: SearchSyntaxHighlighter,
@@ -328,7 +328,7 @@ pub fn render_highlighted_search_sdk(
     text_x: f32,
     text_y: f32,
     max_w: f32,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let raw: [u8] = query
     let qlen: u64 = raw.len()
     if qlen == 0u64 || hl.spans.len() == 0u64 || !std.f32.is_finite(text_x) || !std.f32.is_finite(text_y) {
@@ -337,10 +337,10 @@ pub fn render_highlighted_search_sdk(
     let sx: f32 = kit_vanilla.snap_px(text_x)
     let sy: f32 = kit_vanilla.snap_px(text_y)
     let clipped: bool = std.f32.is_finite(max_w) && max_w > 0.0f32
-    let lh: f32 = marrow.UiV2.line_height(0u8, 1.0f32)
+    let lh: f32 = marrow.Ui.line_height(0u8, 1.0f32)
     let safe_lh: f32 = if std.f32.is_finite(lh) && lh > 0.0f32 { lh } else { 9.0f32 }
     if clipped {
-        marrow.UiV2.push_clip(marrow.rect(sx, sy - 1.0f32, kit_vanilla.snap_px(max_w), safe_lh + 2.0f32))
+        marrow.Ui.push_clip(marrow.rect(sx, sy - 1.0f32, kit_vanilla.snap_px(max_w), safe_lh + 2.0f32))
     }
     let cur_x: f32 = sx
     let flags: u8 = marrow.GLYPH_FLAG_SHADOW | marrow.GLYPH_FLAG_NO_NODE
@@ -351,9 +351,9 @@ pub fn render_highlighted_search_sdk(
         let e: u64 = sp.end.to_u64()
         if s < e && e <= qlen && jsu_is_char_boundary(raw, s) && jsu_is_char_boundary(raw, e) {
             let seg: str = query[s..e].clone()
-            let adv: f32 = marrow.UiV2.measure_text(seg, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
+            let adv: f32 = marrow.Ui.measure_text(seg, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
             if sp.kind != .Whitespace {
-                marrow.UiV2.glyph_run("", seg, kit_vanilla.snap_px(cur_x), sy, 0u8, 1.0f32, sp.rgba, flags)
+                marrow.Ui.glyph_run("", seg, kit_vanilla.snap_px(cur_x), sy, 0u8, 1.0f32, sp.rgba, flags)
             }
             if std.f32.is_finite(adv) && adv > 0.0f32 {
                 cur_x += adv
@@ -365,7 +365,7 @@ pub fn render_highlighted_search_sdk(
         i += 1u64
     }
     if clipped {
-        marrow.UiV2.pop_clip()
+        marrow.Ui.pop_clip()
     }
 }
 
@@ -739,7 +739,7 @@ pub fn SearchCompletionOverlay.apply_selected(
 }
 
 /// Renders the `SearchCompletionOverlay` popup above (`open_above == true`) or below
-/// `search_rect` on `marrow.UiLayer.Popover` using `kit_vanilla.*_sdk` and `marrow.UiV2`.
+/// `search_rect` on `marrow.UiLayer.Popover` using `kit_vanilla.*_sdk` and `marrow.Ui`.
 ///
 /// Returns `true` when the user clicks a suggestion row (updating `ov.selected` to that row
 /// so the caller can invoke `SearchCompletionOverlay.apply_selected`).
@@ -748,7 +748,7 @@ pub fn render_search_completion_sdk(
     mut ov: SearchCompletionOverlay,
     search_rect: marrow.Rect,
     open_above: bool,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     let total: u64 = ov.suggestions.len()
     if !ov.open || total == 0u64 {
         return false
@@ -769,12 +769,12 @@ pub fn render_search_completion_sdk(
     }
     let pop_r: marrow.Rect = marrow.rect(sr.x, pop_y, pop_w, pop_h)
 
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let panel_spr: u32 = if jcs_is_dark(th) { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }
-    marrow.UiV2.nine_slice(panel_spr, pop_r, 1.0f32, false, JSU_COLOR_WHITE)
-    let p_inter: marrow.Interaction = marrow.UiV2.sense("jei.search.comp.panel", marrow.UiRole.Popover, "Completions", pop_r)
+    marrow.Ui.nine_slice(panel_spr, pop_r, 1.0f32, false, JSU_COLOR_WHITE)
+    let p_inter: marrow.Interaction = marrow.Ui.sense("jei.search.comp.panel", marrow.UiRole.Popover, "Completions", pop_r)
     if p_inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
 
     let has_scroll: bool = total > shown
@@ -785,10 +785,10 @@ pub fn render_search_completion_sdk(
 
     let sigil: str = SearchCompletionKind.sigil(ov.kind)
     let sigil_col: u32 = search_token_color(SearchCompletionKind.token_kind(ov.kind))
-    let sigil_w: f32 = kit_vanilla.snap_px(marrow.UiV2.measure_text(sigil, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW) + 2.0f32)
+    let sigil_w: f32 = kit_vanilla.snap_px(marrow.Ui.measure_text(sigil, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW) + 2.0f32)
 
     let clicked_any: bool = false
-    marrow.UiV2.push_clip(clip_r)
+    marrow.Ui.push_clip(clip_r)
     let row: u64 = 0u64
     let base: u64 = ov.scroll_offset.to_u64()
     while row < shown {
@@ -810,7 +810,7 @@ pub fn render_search_completion_sdk(
         jcs_draw_text(ov.suggestions[idx], rr.x + 3.0f32 + sigil_w, ty, text_col, is_sel || jcs_is_dark(th))
         row += 1u64
     }
-    marrow.UiV2.pop_clip()
+    marrow.Ui.pop_clip()
 
     if has_scroll {
         let track_x: f32 = well_r.x + well_w + 2.0f32
@@ -824,6 +824,6 @@ pub fn render_search_completion_sdk(
         jcs_fill_rect(marrow.rect(track_x, thumb_y, JSU_SCROLL_BAR_W, thumb_h), th.tokens.bevel_light)
     }
 
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     clicked_any
 }

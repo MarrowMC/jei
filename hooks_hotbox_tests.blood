@@ -224,7 +224,7 @@ test "jei_hot_box_tests" {
     defer std.sync.Shared.release_mutex(move counts)
     let k_iron: u64 = content.CanonicalKey.item("minecraft", "iron_ingot").id_hash
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { marrow.Save = JhbCountingSave(sim, counts) } {
             // 1. Absent before first hook.
             let empty_hb: JeiHotBoxSnapshot = jei_hot_box_snapshot()
@@ -435,7 +435,7 @@ test "jei_hot_box_tests_corrupt_and_stub_host" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhb_t_sim_with_mcnt("minecraft:gold_ingot")
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // Non-hex, oversized, zero, and stale handles are cleared and replaced cleanly.
         marrow.Save.cfg_set(JHB_T_HANDLE_KEY, "not_hex")
         assert !jei_hot_box_snapshot().present
@@ -501,7 +501,7 @@ test "jei_hot_box_tests_isolation_and_invalidation" {
     let signed_mrcp: Vec<u8> = jhb_t_build_signed_mrcp()
 
     let handle_a: u64 = 0u64
-    provide { marrow.SimHostV2(sim_a) } {
+    provide { marrow.SimHost(sim_a) } {
         on_init()
         handle_a = jei_hot_box_snapshot().handle
         assert handle_a != 0u64
@@ -510,7 +510,7 @@ test "jei_hot_box_tests_isolation_and_invalidation" {
         assert jei_hot_box_snapshot().client_ticks == 2u64
     }
 
-    provide { marrow.SimHostV2(sim_b) } {
+    provide { marrow.SimHost(sim_b) } {
         assert !jei_hot_box_snapshot().present
         on_init()
         let hb_b: JeiHotBoxSnapshot = jei_hot_box_snapshot()
@@ -519,7 +519,7 @@ test "jei_hot_box_tests_isolation_and_invalidation" {
         assert !jei_hot_box_snapshot().present
     }
 
-    provide { marrow.SimHostV2(sim_a) } {
+    provide { marrow.SimHost(sim_a) } {
         assert jei_hot_box_snapshot().handle == handle_a
         assert jei_hot_box_snapshot().client_ticks == 2u64
 

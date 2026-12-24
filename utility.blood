@@ -1198,15 +1198,15 @@ pub fn render_delete_item_overlay_sdk(
     panel_rect: marrow.Rect,
     cursor: CursorCarryState,
     cheat_enabled: bool,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     if cursor != .Carrying || !cheat_enabled {
         return
     }
     let sr: marrow.Rect = kit_vanilla.snap_rect(panel_rect)
-    if !jcs_rect_finite(sr) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) || !marrow.UiV2.hit_test(sr) {
+    if !jcs_rect_finite(sr) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) || !marrow.Ui.hit_test(sr) {
         return
     }
-    marrow.UiV2.surface(
+    marrow.Ui.surface(
         sr,
         marrow.SurfaceStyle {
             mode: marrow.SURF_SOLID_RECT
@@ -1219,7 +1219,7 @@ pub fn render_delete_item_overlay_sdk(
             flags: 0u8
         },
     )
-    marrow.UiV2.surface(
+    marrow.Ui.surface(
         sr,
         marrow.SurfaceStyle {
             mode: marrow.SURF_SOLID_RECT
@@ -1232,7 +1232,7 @@ pub fn render_delete_item_overlay_sdk(
             flags: marrow.SURF_FLAG_BORDER | marrow.SURF_FLAG_BORDER_ONLY
         },
     )
-    marrow.UiV2.tooltip("jei.cheat.delete.tip", UTILITY_DELETE_ITEM_TOOLTIP)
+    marrow.Ui.tooltip("jei.cheat.delete.tip", UTILITY_DELETE_ITEM_TOOLTIP)
 }
 
 /// Executes an authorized `CheatGiveRequest` against `player_id` via SDK v2 world services.

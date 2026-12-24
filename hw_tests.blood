@@ -1,8 +1,8 @@
 namespace jei
 
-// Integration tests for live JEI SDK v2 hook wiring under `marrow.SimHostV2`:
+// Integration tests for live JEI SDK v2 hook wiring under `marrow.SimHost`:
 // (a) `on_init` populates > 100 real catalog entries, all 58 extended categories, and all
-//     1,320 deterministic vanilla synthetic recipes (plus `DataV2.canonical_hash` entries
+//     1,320 deterministic vanilla synthetic recipes (plus `Data.canonical_hash` entries
 //     and non-wiping catalog reload when `marrow:jei/mcnt` is absent).
 // (b) `on_hud_2d` does not draw over the bare 3D HUD when `screen_open == false` (unless
 //     `jei.always_show == "1"`), and renders the full `gui_sdk` overlay when `screen_open == true`
@@ -99,7 +99,7 @@ test "jei_hw_init_populates_vanilla_and_datav2_without_wiping" {
     let sim_base: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhw_t_make_sim()
     defer marrow.sim_close(move sim_base)
     let base_catalog: u32 = 0u32
-    provide { marrow.SimHostV2(sim_base) } {
+    provide { marrow.SimHost(sim_base) } {
         reset_jei_live_state()
         on_init()
         base_catalog = jhk_inspect_hw_counts().catalog_count
@@ -115,7 +115,7 @@ test "jei_hw_init_populates_vanilla_and_datav2_without_wiping" {
     marrow.sim_register_def(sim, content.TBL_ITEM.to_u8(), k_custom_item, 0u32)
     marrow.sim_register_def(sim, content.TBL_BLOCK.to_u8(), k_custom_block, 0u32)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 
@@ -152,7 +152,7 @@ test "jei_hw_hud_screen_gate_and_gui_sdk_interactions" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhw_t_make_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 
@@ -281,7 +281,7 @@ test "jei_hw_net_c2s_executes_transfer_v2_and_cheat_policy" {
     defer marrow.sim_close(move sim)
     let _: ai.EntityId = marrow.sim_add_player(sim, 9u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 
@@ -432,7 +432,7 @@ test "jei_hw_live_gui_screen_gate_and_camera_pose" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhw_t_make_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 
@@ -449,7 +449,7 @@ test "jei_hw_live_gui_screen_gate_and_camera_pose" {
             dim: 0i32, pad: 0u64,
         })
 
-        // In-world with `Core.gui_screen_open()` and `snap.screen_open` false -> hidden.
+        // In-world with `Ui.gui_screen_open()` and `snap.screen_open` false -> hidden.
         marrow.sim_set_gui_screen(sim, false, 0u32)
         jhw_t_clear_frame(sim)
         on_hud_2d()
@@ -464,7 +464,7 @@ test "jei_hw_live_gui_screen_gate_and_camera_pose" {
         assert jhw_t_tree_ids_unique_non_empty(sim)
 
         // Open `RecipesGui` via slot click while host screen is open; `on_client_tick` also
-        // sees `Core.gui_screen_open() == true` so pressing `A` bookmarks hovered item.
+        // sees `Ui.gui_screen_open() == true` so pressing `A` bookmarks hovered item.
         let k_bone: u64 = vanilla_item_key("bone_meal")
         let s_hov: JeiLiveSnapshot = jei_load_live_snapshot()
         s_hov.screen_open = false
@@ -576,7 +576,7 @@ test "jei_hw_live_gui_screen_gate_and_camera_pose" {
         })
         assert moved_ok
 
-        // Staging `JEI_SAVE_KEY_CAMERA` overrides live `Core.camera_pose()` only when exact 28 bytes.
+        // Staging `JEI_SAVE_KEY_CAMERA` overrides live `Gpu.camera_pose()` only when exact 28 bytes.
         let staged_cam: [u8; 28] = jei_encode_camera_pose(0i32, 100.5f64, 65.0f64, -49.5f64)
         assert marrow.Save.save_blob(JEI_SAVE_KEY_CAMERA, staged_cam)
         jhw_t_clear_beams(sim)
@@ -618,7 +618,7 @@ test "jei_hw_in_world_lifecycle_reset_and_stale_render_gate" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhw_t_make_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 

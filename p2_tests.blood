@@ -1,6 +1,6 @@
 namespace jei
 
-// Unit, zero-allocation budget, and `marrow.SimHostV2` UI tests covering
+// Unit, zero-allocation budget, and `marrow.SimHost` UI tests covering
 // JEI-P2-1, JEI-P2-2, and JEI-P2-3 across all 7 owned modules:
 // - `config_screen.blood`
 // - `edit_mode.blood`
@@ -129,7 +129,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     let panel: marrow.Rect = config_screen_rect(800.0f32, 480.0f32)
 
     // Closed screen emits nothing.
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_closed: ConfigScreenAction = render_config_screen_sdk(th_light, mut st, mut cfg, panel)
         assert a_closed.kind == .None
     }
@@ -141,7 +141,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     // Open screen, toggle Dark Theme (row 0) and increment Recipe GUI Width (row 2).
     ConfigScreenState.open_screen(mut st)
     marrow.sim_click(s, "jei.cfg.row.0.0")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a1: ConfigScreenAction = render_config_screen_sdk(th_light, mut st, mut cfg, panel)
         assert a1.kind == .ValueChanged && a1.changed && a1.row_idx == 0u16 && a1.value_i32 == 1i32
         assert cfg.dark_theme
@@ -156,7 +156,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
 
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.cfg.row.0.2.inc")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a2: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a2.kind == .ValueChanged && a2.changed && cfg.recipe_gui_width == JEI_RECIPES_MIN_WIDTH + 16i32
     }
@@ -164,13 +164,13 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     // Switch to Search tab (1) and cycle Mod (@mod) search mode from RequirePrefix -> Disabled.
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.cfg.tab.1")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a3: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a3.kind == .TabChanged && a3.tab == .Search && st.active_tab == .Search
     }
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.cfg.row.1.0")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a4: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a4.kind == .ValueChanged && cfg.mod_search == .Disabled
     }
@@ -180,7 +180,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     while tab_idx < CONFIG_TAB_COUNT {
         jp2_reset_sim_frame(s)
         ConfigScreenState.select_tab(mut st, ConfigTab.from_u32(tab_idx))
-        provide { marrow.SimHostV2(s) } {
+        provide { marrow.SimHost(s) } {
             let _: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         }
         std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut sim: marrow.SimState| {
@@ -193,7 +193,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     jp2_reset_sim_frame(s)
     ConfigScreenState.select_tab(mut st, .Sorting)
     marrow.sim_click(s, "jei.cfg.sort.0.dn")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_sort: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a_sort.kind == .ValueChanged && cfg.sort_stages[0u64] == .IngredientType
     }
@@ -202,7 +202,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     jp2_reset_sim_frame(s)
     ConfigScreenState.select_tab(mut st, .Keybinds)
     marrow.sim_click(s, "jei.cfg.key.2.bind")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_kb: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a_kb.kind == .RebindKey && st.listening_keybind == 2i32
     }
@@ -219,7 +219,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     // Reset Defaults restores everything.
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.cfg.reset")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_rst: ConfigScreenAction = render_config_screen_sdk(th_dark, mut st, mut cfg, panel)
         assert a_rst.kind == .ResetDefaults && a_rst.changed
         assert !cfg.dark_theme && cfg.mod_search == .RequirePrefix && cfg.keybind_codes[2u64] == marrow.KEY_R
@@ -228,7 +228,7 @@ test "p2_config_screen_simhost_tabs_rows_reset_and_done" {
     // Done closes screen and signals close_requested.
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.cfg.done")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_done: ConfigScreenAction = render_config_screen_sdk(th_light, mut st, mut cfg, panel)
         assert a_done.kind == .Done && a_done.close_requested && !st.open
     }
@@ -272,7 +272,7 @@ test "p2_edit_mode_clicks_tints_and_subset_dropdown" {
     assert edit_mode_handle_click(true, .Primary, marrow.MOD_CTRL | marrow.MOD_SHIFT, k1, mh_mek, mut store) == .UnhidModWildcard(mh_mek)
     assert classify_edit_hide_status(store, k1, mh_mek, empty_tags) == .Visible
 
-    // Render tints + Subsets dropdown via SimHostV2.
+    // Render tints + Subsets dropdown via SimHost.
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
@@ -283,7 +283,7 @@ test "p2_edit_mode_clicks_tints_and_subset_dropdown" {
     SubsetDropdownState.add_tag(mut dd, 0x77u64, "#c:ingots", 48u32)
 
     marrow.sim_click(s, "jei.edit.subsets.btn")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         render_edit_mode_slot_tint_sdk(marrow.rect(10.0f32, 10.0f32, 18.0f32, 18.0f32), .HiddenItem, EditVisibility.editing())
         render_edit_mode_slot_tint_sdk(marrow.rect(30.0f32, 10.0f32, 18.0f32, 18.0f32), .HiddenWildcard, EditVisibility.editing())
         render_edit_mode_slot_tint_sdk(marrow.rect(50.0f32, 10.0f32, 18.0f32, 18.0f32), .HiddenItem, EditVisibility.normal())
@@ -304,7 +304,7 @@ test "p2_edit_mode_clicks_tints_and_subset_dropdown" {
     assert filt.len() == 1u64 && filt[0u64] == 1u32
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.edit.subsets.hide_all")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let a_hide: SubsetDropdownAction = render_subset_dropdown_sdk(th, mut dd, mut store, marrow.rect(10.0f32, 50.0f32, 90.0f32, 18.0f32), 140.0f32)
         assert a_hide.store_changed
     }
@@ -451,7 +451,7 @@ test "an authorized give adds exactly the requested amount and a refused one cha
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let _ = marrow.sim_add_player(s, 7u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         assert apply_cheat_give(7u32, r_cur, 64u8, op_caller, policy_op) == .None
         assert apply_cheat_give(7u32, hb_req, 16u8, op_caller, policy_op) == .None
         assert apply_cheat_give(7u32, r_inv, 64u8, survival_caller, policy_op) == .InsufficientPerm
@@ -578,7 +578,7 @@ test "p2_search_syntax_highlighter_and_completion_overlay" {
     }
     assert applied_rs == "@\"Refined Storage\""
 
-    // SimHostV2 rendering of highlighted query and completion popup click.
+    // SimHost rendering of highlighted query and completion popup click.
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
@@ -586,7 +586,7 @@ test "p2_search_syntax_highlighter_and_completion_overlay" {
     SearchCompletionOverlay.update(mut ov, "&minecraft:i", 12u32, mods, tags, tips, tabs, colors, ids)
     assert ov.open && ov.suggestions.len() == 2u64
     marrow.sim_click(s, "jei.search.comp.row.1")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         render_highlighted_search_sdk(hl, "@mek iron", 10.0f32, 200.0f32, 120.0f32)
         assert render_search_completion_sdk(th, mut ov, marrow.rect(10.0f32, 196.0f32, 140.0f32, 20.0f32), true)
     }
@@ -629,12 +629,12 @@ test "p2_lookup_history_overlay_left_right_divider_and_buttons" {
     assert lay_r.history_btn.x + lay_r.history_btn.w == 120.0f32
     assert lay_l.cols == lay_r.cols && lay_l.cols > 0u32
 
-    // SimHostV2 render: dashed 0x959595FF divider, "B" and "H" buttons, slot click.
+    // SimHost render: dashed 0x959595FF divider, "B" and "H" buttons, slot click.
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
     marrow.sim_set_slot_action(s, "jei.history.slot.0", marrow.SlotAction.PickupHalf)
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let act: LookupHistoryAction = render_lookup_history_sdk(th, mut ov, area, true)
         assert act.clicked_index == 0i32 && act.clicked_key == 30u64 && act.clicked_right
     }
@@ -649,19 +649,19 @@ test "p2_lookup_history_overlay_left_right_divider_and_buttons" {
     // Collapse bookmarks via "B" button: both "B" and "H" must remain visible!
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.history.btn.bookmarks")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let act_b: LookupHistoryAction = render_lookup_history_sdk(th, mut ov, area, false)
         assert act_b.toggle_bookmarks_clicked && !ov.bookmarks_visible
     }
     jp2_reset_sim_frame(s)
     marrow.sim_click(s, "jei.history.btn.toggle")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let act_h: LookupHistoryAction = render_lookup_history_sdk(th, mut ov, area, false)
         assert act_h.toggle_history_clicked && !ov.enabled
     }
     // With history disabled, zero dashed divider quads are emitted, yet buttons remain.
     jp2_reset_sim_frame(s)
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let _: LookupHistoryAction = render_lookup_history_sdk(th, mut ov, area, false)
     }
     std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut sim: marrow.SimState| {
@@ -758,12 +758,12 @@ test "p2_bookmark_crud_drag_page_flip_and_chat_clipboard" {
     assert decode_clipboard_write_payload(payload.view_of()) == .Some("minecraft:crafting/chest")
     assert copy_recipe_id_payload("   ").len() == 0u64
 
-    // SimHostV2 render of group bar, drop indicator, and page flip zone.
+    // SimHost render of group bar, drop indicator, and page flip zone.
     let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
     defer marrow.sim_close(move s)
     let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
     marrow.sim_click(s, "jei.bm.grp.add")
-    provide { marrow.SimHostV2(s) } {
+    provide { marrow.SimHost(s) } {
         let _: BookmarkGroupCrudEvent = render_bookmark_group_bar_sdk(th, mut crud, mut book, marrow.rect(4.0f32, 4.0f32, 120.0f32, 16.0f32))
         render_bookmark_drop_indicator_sdk(grid, 4u32, 18.0f32, 0u32, 2u32)
         render_page_flip_zone_sdk(marrow.rect(100.0f32, 24.0f32, 16.0f32, 16.0f32), .DragHovered, 0.5f32)

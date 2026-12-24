@@ -1,12 +1,12 @@
 namespace jei
 
-// Authentic Minecraft-native `marrow.UiV2` renderer for JEI (`mods/jei`).
+// Authentic Minecraft-native `marrow.Ui` renderer for JEI (`mods/jei`).
 //
-// Strictly depends on `needs { marrow.UiV2 }` / `needs { marrow.UiV2, marrow.Input }`
+// Strictly depends on `needs { marrow.Ui }` / `needs { marrow.Ui, marrow.Input }`
 // with zero `ui.UiContext` or `ui.*` references so 0-argument SDK v2 `.bmod`
 // entrypoints (`hooks.blood::on_hud_2d`) render the complete JEI interface:
 // - Right-side paginated Ingredient Overlay with dynamic exclusion carving,
-//   mouse-wheel paging, `18x18` multi-layer `ItemIconAtlas` slots (`UiV2.slot_ex`),
+//   mouse-wheel paging, `18x18` multi-layer `ItemIconAtlas` slots (`Ui.slot_ex`),
 //   edit-mode red/orange tints, highlight-bordered search bar, and wrench Config button.
 // - Left-side paginated Bookmark Overlay with collapse toggle, item and exact recipe
 //   bookmarks, drag-reorder hooks, and hover tooltips.
@@ -341,7 +341,7 @@ pub struct JeiSdkOverlayView {
     /// Optional parallel `0xRRGGBBAA` edit-mode hidden tint (`0` = visible, red = item, orange = wildcard).
     pub edit_hidden_rgba: Vec<u32>
     /// Additional exclusion rectangles (container, potion effects, recipe book, toasts)
-    /// merged with `marrow.UiV2.exclusions`.
+    /// merged with `marrow.Ui.exclusions`.
     pub extra_exclusions: Vec<marrow.Rect>
     /// When `true`, draws `exclusion_area_shadow` debug outlines around exclusion rectangles.
     pub debug_guis: bool
@@ -468,7 +468,7 @@ pub struct JeiSdkBookmarkView {
     pub history_enabled: bool
     /// Zero-based entry index currently being dragged to reorder (`-1` when inactive).
     pub dragging_index: i32
-    /// Additional exclusion rectangles merged with `marrow.UiV2.exclusions`.
+    /// Additional exclusion rectangles merged with `marrow.Ui.exclusions`.
     pub extra_exclusions: Vec<marrow.Rect>
     /// When `true`, draws `exclusion_area_shadow` debug outlines around exclusion rectangles.
     pub debug_guis: bool
@@ -876,7 +876,7 @@ priv fn jsdk_solid_style(rgba: u32) -> marrow.SurfaceStyle {
     }
 }
 
-priv fn jsdk_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
+priv fn jsdk_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
     if (rgba & 0xFFu32) == 0u32 {
         return
     }
@@ -884,15 +884,15 @@ priv fn jsdk_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return
     }
-    marrow.UiV2.surface(sr, jsdk_solid_style(rgba))
+    marrow.Ui.surface(sr, jsdk_solid_style(rgba))
 }
 
-priv fn jsdk_grad_v(r: marrow.Rect, top_rgba: u32, bot_rgba: u32) needs { marrow.UiV2 } {
+priv fn jsdk_grad_v(r: marrow.Rect, top_rgba: u32, bot_rgba: u32) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return
     }
-    marrow.UiV2.surface(sr, marrow.SurfaceStyle {
+    marrow.Ui.surface(sr, marrow.SurfaceStyle {
         mode: marrow.SURF_SOLID_RECT,
         rgba0: top_rgba,
         rgba1: bot_rgba,
@@ -904,7 +904,7 @@ priv fn jsdk_grad_v(r: marrow.Rect, top_rgba: u32, bot_rgba: u32) needs { marrow
     })
 }
 
-priv fn jsdk_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
+priv fn jsdk_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
     if (rgba & 0xFFu32) == 0u32 {
         return
     }
@@ -912,7 +912,7 @@ priv fn jsdk_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return
     }
-    marrow.UiV2.surface(sr, marrow.SurfaceStyle {
+    marrow.Ui.surface(sr, marrow.SurfaceStyle {
         mode: marrow.SURF_SOLID_RECT,
         rgba0: rgba,
         rgba1: rgba,
@@ -924,20 +924,20 @@ priv fn jsdk_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
     })
 }
 
-priv fn jsdk_draw_text(id: str, s: str, x: f32, y: f32, rgba: u32, shadow: bool) needs { marrow.UiV2 } {
+priv fn jsdk_draw_text(id: str, s: str, x: f32, y: f32, rgba: u32, shadow: bool) needs { marrow.Ui } {
     if s.len() == 0u64 || (rgba & 0xFFu32) == 0u32 {
         return
     }
     let flags: u8 = if shadow { marrow.GLYPH_FLAG_SHADOW } else { 0u8 }
     let eff: u8 = if id.len() == 0u64 { flags | marrow.GLYPH_FLAG_NO_NODE } else { flags }
-    marrow.UiV2.glyph_run(id, s, kit_vanilla.snap_px(x), kit_vanilla.snap_px(y), 0u8, 1.0f32, rgba, eff)
+    marrow.Ui.glyph_run(id, s, kit_vanilla.snap_px(x), kit_vanilla.snap_px(y), 0u8, 1.0f32, rgba, eff)
 }
 
-priv fn jsdk_measure(s: str) -> f32 needs { marrow.UiV2 } {
+priv fn jsdk_measure(s: str) -> f32 needs { marrow.Ui } {
     if s.len() == 0u64 {
         return 0.0f32
     }
-    marrow.UiV2.measure_text(s, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
+    marrow.Ui.measure_text(s, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
 }
 
 priv fn jsdk_finish_utf8(b: std.bytes.Bytes) -> str {
@@ -989,10 +989,10 @@ priv fn jsdk_fmt_chance_bps(bps: u16) -> str {
     jsdk_finish_utf8(b)
 }
 
-priv fn jsdk_collect_exclusions(extra: [marrow.Rect]) -> layout.ExclusionSet needs { marrow.UiV2 } {
+priv fn jsdk_collect_exclusions(extra: [marrow.Rect]) -> layout.ExclusionSet needs { marrow.Ui } {
     let z: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
     let raw: [marrow.Rect; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
-    let n: u32 = marrow.UiV2.exclusions(mut raw)
+    let n: u32 = marrow.Ui.exclusions(mut raw)
     let set: layout.ExclusionSet = layout.ExclusionSet.new()
     let i: u64 = 0u64
     while i < n.to_u64() && i < JSDK_EXCL_MAX {
@@ -1013,7 +1013,7 @@ priv fn jsdk_collect_exclusions(extra: [marrow.Rect]) -> layout.ExclusionSet nee
     set
 }
 
-priv fn jsdk_draw_exclusion_shadows(excl: layout.ExclusionSet, debug_guis: bool) needs { marrow.UiV2 } {
+priv fn jsdk_draw_exclusion_shadows(excl: layout.ExclusionSet, debug_guis: bool) needs { marrow.Ui } {
     if !debug_guis {
         return
     }
@@ -1063,8 +1063,8 @@ priv fn jsdk_step_page(cur: u32, total: u32, forward: bool, wrap: bool) -> (bool
     }
 }
 
-priv fn jsdk_hovered_ingredient_key() -> (bool, u64) needs { marrow.UiV2 } {
-    match marrow.UiV2.hovered_ingredient() {
+priv fn jsdk_hovered_ingredient_key() -> (bool, u64) needs { marrow.Ui } {
+    match marrow.Ui.hovered_ingredient() {
         .Some(iv) => (true, iv.key),
         .None => (false, 0u64),
     }
@@ -1093,7 +1093,7 @@ priv fn jsdk_make_item_view(key: u64, id: str, meta_hash: u64, count: i64, is_fl
 }
 
 // ---------------------------------------------------------------------------
-// Public `UiV2` sprite and tooltip helpers
+// Public `Ui` sprite and tooltip helpers
 // ---------------------------------------------------------------------------
 
 priv fn jsdk_sprite_span(
@@ -1109,12 +1109,12 @@ priv fn jsdk_sprite_span(
     tile_x: bool,
     tile_y: bool,
     tint: u32,
-) -> (bool, bool) needs { marrow.UiV2 } {
+) -> (bool, bool) needs { marrow.Ui } {
     if !(dw > 0.0f32) || !(dh > 0.0f32) || !(sw > 0.0f32) || !(sh > 0.0f32) {
         return (true, false)
     }
     if !tile_x && !tile_y {
-        let ok: bool = marrow.UiV2.sprite(key, marrow.rect(sx, sy, sw, sh), marrow.rect(dx, dy, dw, dh), tint)
+        let ok: bool = marrow.Ui.sprite(key, marrow.rect(sx, sy, sw, sh), marrow.rect(dx, dy, dw, dh), tint)
         return (ok, true)
     }
     let oy: f32 = 0.0f32
@@ -1125,7 +1125,7 @@ priv fn jsdk_sprite_span(
         while ox < dw {
             let cx: f32 = if tile_x { jsdk_min_f32(sw, dw - ox) } else { dw }
             let tsx: f32 = if tile_x { cx } else { sw }
-            let ok: bool = marrow.UiV2.sprite(key, marrow.rect(sx, sy, tsx, tsy), marrow.rect(dx + ox, dy + oy, cx, cy), tint)
+            let ok: bool = marrow.Ui.sprite(key, marrow.rect(sx, sy, tsx, tsy), marrow.rect(dx + ox, dy + oy, cx, cy), tint)
             if !ok {
                 return (false, true)
             }
@@ -1136,7 +1136,7 @@ priv fn jsdk_sprite_span(
     (true, true)
 }
 
-priv fn jsdk_draw_sprite_key(id: JeiSpriteId, key: u64, dst: marrow.Rect, tint: u32) -> bool needs { marrow.UiV2 } {
+priv fn jsdk_draw_sprite_key(id: JeiSpriteId, key: u64, dst: marrow.Rect, tint: u32) -> bool needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(dst)
     if key == 0u64 || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) || (tint & 0xFFu32) == 0u32 {
         return false
@@ -1154,7 +1154,7 @@ priv fn jsdk_draw_sprite_key(id: JeiSpriteId, key: u64, dst: marrow.Rect, tint: 
         .HighRes => false,
     }
     if !is_nine || (sr.w == sw && sr.h == sh) {
-        return marrow.UiV2.sprite(key, marrow.rect(0.0f32, 0.0f32, sw, sh), sr, tint)
+        return marrow.Ui.sprite(key, marrow.rect(0.0f32, 0.0f32, sw, sh), sr, tint)
     }
     let ns: theme.NineSlice = spec.to_nine_slice()
     let bl: f32 = ns.left.to_f32()
@@ -1246,9 +1246,9 @@ priv fn jsdk_draw_sprite_key(id: JeiSpriteId, key: u64, dst: marrow.Rect, tint: 
     probed
 }
 
-/// Blits an upstream JEI sprite via `marrow.UiV2.sprite` with 9-slice border preservation
+/// Blits an upstream JEI sprite via `marrow.Ui.sprite` with 9-slice border preservation
 /// and automatic fallback to its `1.21.1` alias path (`brewing_stand_background.png`).
-pub fn draw_jei_sprite_sdk(id: JeiSpriteId, dst: marrow.Rect, tint: u32) -> bool needs { marrow.UiV2 } {
+pub fn draw_jei_sprite_sdk(id: JeiSpriteId, dst: marrow.Rect, tint: u32) -> bool needs { marrow.Ui } {
     if jsdk_draw_sprite_key(id, jei_sprite_key(id), dst, tint) {
         return true
     }
@@ -1266,7 +1266,7 @@ pub fn draw_jei_sprite_animated_sdk(
     dir: JeiAnimDir,
     fill01: f32,
     tint: u32,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(dst)
     let f: f32 = jsdk_clamp01(fill01)
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) || !(f > 0.0f32) || (tint & 0xFFu32) == 0u32 {
@@ -1298,12 +1298,12 @@ pub fn draw_jei_sprite_animated_sdk(
             (marrow.rect(0.0f32, sh - sf, sw, sf), marrow.rect(sr.x, sr.y + sr.h - fh, sr.w, fh))
         },
     }
-    if marrow.UiV2.sprite(jei_sprite_key(id), src_r, dst_r, tint) {
+    if marrow.Ui.sprite(jei_sprite_key(id), src_r, dst_r, tint) {
         return true
     }
     let fb: u64 = jei_sprite_fallback_key(id)
     if fb != 0u64 {
-        return marrow.UiV2.sprite(fb, src_r, dst_r, tint)
+        return marrow.Ui.sprite(fb, src_r, dst_r, tint)
     }
     false
 }
@@ -1311,11 +1311,11 @@ pub fn draw_jei_sprite_animated_sdk(
 /// Draws a classic sharp Minecraft tooltip (`#100010F0` background, `#5000FF50` to
 /// `#28007F50` vertical gradient border, `0px` radius, `Mojangles` drop shadow, and
 /// optional blue italic mod name) on `UiLayer.Tooltip`.
-pub fn draw_jei_tooltip_sdk(id: str, title: str, lines: [str], mod_name: str) needs { marrow.UiV2 } {
+pub fn draw_jei_tooltip_sdk(id: str, title: str, lines: [str], mod_name: str) needs { marrow.Ui } {
     if title.len() == 0u64 && lines.len() == 0u64 && mod_name.len() == 0u64 {
         return
     }
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !(vw > 0.0f32) || !(vh > 0.0f32) {
         return
     }
@@ -1343,10 +1343,10 @@ pub fn draw_jei_tooltip_sdk(id: str, title: str, lines: [str], mod_name: str) ne
     }
     let w: f32 = kit_vanilla.snap_px(max_w + 8.0f32)
     let h: f32 = kit_vanilla.snap_px(count.to_f32() * step_y + 6.0f32)
-    let raw_tr: marrow.Rect = marrow.UiV2.begin_tooltip(id, w, h)
+    let raw_tr: marrow.Rect = marrow.Ui.begin_tooltip(id, w, h)
     let tr: marrow.Rect = kit_vanilla.snap_rect(raw_tr)
     if !(tr.w > 0.0f32) || !(tr.h > 0.0f32) {
-        marrow.UiV2.pop_layer()
+        marrow.Ui.pop_layer()
         return
     }
     if tr.x + tr.w > vw { tr.x = std.f32.floor(jsdk_max_f32(0.0f32, vw - tr.w)) }
@@ -1377,7 +1377,7 @@ pub fn draw_jei_tooltip_sdk(id: str, title: str, lines: [str], mod_name: str) ne
         i += 1u64
     }
     if mod_name.len() > 0u64 {
-        marrow.UiV2.glyph_run(
+        marrow.Ui.glyph_run(
             "",
             mod_name,
             kit_vanilla.snap_px(tx),
@@ -1388,16 +1388,16 @@ pub fn draw_jei_tooltip_sdk(id: str, title: str, lines: [str], mod_name: str) ne
             marrow.GLYPH_FLAG_SHADOW | marrow.GLYPH_FLAG_ITALIC | marrow.GLYPH_FLAG_NO_NODE,
         )
     }
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
 }
 
-priv fn jsdk_flush_tooltip(tt: JsdkPendingTooltip) needs { marrow.UiV2 } {
+priv fn jsdk_flush_tooltip(tt: JsdkPendingTooltip) needs { marrow.Ui } {
     if tt.active {
         draw_jei_tooltip_sdk(tt.id, tt.title, tt.lines.view_of(), tt.mod_name)
     }
 }
 
-priv fn jsdk_draw_panel_bg(th: kit_vanilla.VanillaTheme, spr: JeiSpriteId, id: str, r: marrow.Rect, exclude: bool) needs { marrow.UiV2 } {
+priv fn jsdk_draw_panel_bg(th: kit_vanilla.VanillaTheme, spr: JeiSpriteId, id: str, r: marrow.Rect, exclude: bool) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return
@@ -1405,14 +1405,14 @@ priv fn jsdk_draw_panel_bg(th: kit_vanilla.VanillaTheme, spr: JeiSpriteId, id: s
     let tint: u32 = if jsdk_is_dark(th) { 0x60646EFFu32 } else { JSDK_WHITE }
     if !draw_jei_sprite_sdk(spr, sr, tint) {
         let p_spr: u32 = if jsdk_is_dark(th) { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }
-        marrow.UiV2.nine_slice(p_spr, sr, 1.0f32, false, JSDK_WHITE)
+        marrow.Ui.nine_slice(p_spr, sr, 1.0f32, false, JSDK_WHITE)
     }
     if exclude {
-        marrow.UiV2.r#region("${id}.excl", sr, true)
+        marrow.Ui.r#region("${id}.excl", sr, true)
     }
-    let inter: marrow.Interaction = marrow.UiV2.sense_ex(id, marrow.UiRole.Panel, "", 0.0f32, true, true, sr)
+    let inter: marrow.Interaction = marrow.Ui.sense_ex(id, marrow.UiRole.Panel, "", 0.0f32, true, true, sr)
     if inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
 }
 
@@ -1423,7 +1423,7 @@ priv fn jsdk_draw_overlay_bg(
     id: str,
     r: marrow.Rect,
     exclude: bool,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     if bg_style == .Background {
         jsdk_draw_panel_bg(th, spr, id, r, exclude)
         return
@@ -1437,11 +1437,11 @@ priv fn jsdk_draw_overlay_bg(
         jsdk_frame_1px(sr, bcol)
     }
     if exclude {
-        marrow.UiV2.r#region("${id}.excl", sr, true)
+        marrow.Ui.r#region("${id}.excl", sr, true)
     }
-    let inter: marrow.Interaction = marrow.UiV2.sense_ex(id, marrow.UiRole.Panel, "", 0.0f32, true, true, sr)
+    let inter: marrow.Interaction = marrow.Ui.sense_ex(id, marrow.UiRole.Panel, "", 0.0f32, true, true, sr)
     if inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
 }
 
@@ -1453,14 +1453,14 @@ priv fn jsdk_draw_icon_btn(
     enabled: bool,
     active_tint: u32,
     r: marrow.Rect,
-) -> marrow.Interaction needs { marrow.UiV2 } {
+) -> marrow.Interaction needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return marrow.interaction_none()
     }
-    let inter: marrow.Interaction = marrow.UiV2.sense_ex(id, marrow.UiRole.Button, label, 0.0f32, false, enabled, sr)
+    let inter: marrow.Interaction = marrow.Ui.sense_ex(id, marrow.UiRole.Button, label, 0.0f32, false, enabled, sr)
     if inter.hovered || inter.held {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
     let bstate: JeiButtonState = JeiButtonState {
         enabled: enabled,
@@ -1478,7 +1478,7 @@ priv fn jsdk_draw_icon_btn(
             } else {
                 theme.SPR_BTN_DARK_IDLE
             }
-            marrow.UiV2.nine_slice(fb_spr, sr, 1.0f32, false, JSDK_WHITE)
+            marrow.Ui.nine_slice(fb_spr, sr, 1.0f32, false, JSDK_WHITE)
         } else {
             jsdk_draw_light_stone_btn(sr, enabled, enabled && inter.hovered, bstate.pressed)
         }
@@ -1525,7 +1525,7 @@ priv fn jsdk_draw_icon_btn(
     inter
 }
 
-priv fn jsdk_draw_star_icon(sr: marrow.Rect, col: u32, filled: bool) needs { marrow.UiV2 } {
+priv fn jsdk_draw_star_icon(sr: marrow.Rect, col: u32, filled: bool) needs { marrow.Ui } {
     if (col & 0xFFu32) == 0u32 {
         return
     }
@@ -1557,7 +1557,7 @@ priv fn jsdk_draw_star_icon(sr: marrow.Rect, col: u32, filled: bool) needs { mar
     }
 }
 
-priv fn jsdk_draw_light_stone_btn(sr: marrow.Rect, enabled: bool, hovered: bool, pressed: bool) needs { marrow.UiV2 } {
+priv fn jsdk_draw_light_stone_btn(sr: marrow.Rect, enabled: bool, hovered: bool, pressed: bool) needs { marrow.Ui } {
     jsdk_fill_rect(sr, JSDK_BTN_LIGHT_BORDER)
     if sr.w > 2.0f32 && sr.h > 2.0f32 {
         let ix: f32 = sr.x + 1.0f32
@@ -1597,7 +1597,7 @@ priv fn jsdk_draw_slot(
     stack: marrow.ItemView,
     frame_r: marrow.Rect,
     icon_r: marrow.Rect,
-) -> (marrow.SlotAction, bool) needs { marrow.UiV2 } {
+) -> (marrow.SlotAction, bool) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(frame_r)
     let ir: marrow.Rect = kit_vanilla.snap_rect(icon_r)
     if bg is .Some(bspr) {
@@ -1610,7 +1610,7 @@ priv fn jsdk_draw_slot(
             } else {
                 theme.SPR_SLOT_LIGHT
             }
-            marrow.UiV2.nine_slice(fb, sr, 1.0f32, false, JSDK_WHITE)
+            marrow.Ui.nine_slice(fb, sr, 1.0f32, false, JSDK_WHITE)
         }
     }
     let (had_hov, prev_key): (bool, u64) = jsdk_hovered_ingredient_key()
@@ -1620,12 +1620,12 @@ priv fn jsdk_draw_slot(
     } else {
         marrow.SLOT_FLAG_NO_FRAME
     }
-    let act: marrow.SlotAction = marrow.UiV2.slot_ex(id, stack, ir, flags)
+    let act: marrow.SlotAction = marrow.Ui.slot_ex(id, stack, ir, flags)
     let (now_hov, now_key): (bool, u64) = jsdk_hovered_ingredient_key()
     let synth_hov: bool = s_key != 0u64 && now_hov && now_key == s_key && (!had_hov || prev_key != s_key)
-    let hovered: bool = marrow.UiV2.hit_test(sr) || marrow.UiV2.hit_test(ir) || synth_hov
+    let hovered: bool = marrow.Ui.hit_test(sr) || marrow.Ui.hit_test(ir) || synth_hov
     if hovered && (s_key != 0u64 || (bg is .Some(_))) {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
         let veil: u32 = if jsdk_is_dark(th) && (bg is .Some(_)) { JSDK_SLOT_VEIL_DARK } else { JSDK_SLOT_VEIL_LIGHT }
         jsdk_fill_rect(ir, veil)
     }
@@ -1662,12 +1662,12 @@ pub fn render_inventory_highlight_sdk(
     active: bool,
     query: str,
     slots: [JeiSdkHighlightSlot],
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let query_empty: bool = query.len() == 0u64
     if !active || query_empty || slots.len() == 0u64 {
         return
     }
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let i: u64 = 0u64
     while i < slots.len() {
         let s: JeiSdkHighlightSlot = slots[i]
@@ -1682,18 +1682,18 @@ pub fn render_inventory_highlight_sdk(
         }
         i += 1u64
     }
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
 }
 
 // ---------------------------------------------------------------------------
 // Public: Right-side Ingredient Overlay
 // ---------------------------------------------------------------------------
 
-/// Renders the right-side JEI ingredient overlay via `marrow.UiV2`.
+/// Renders the right-side JEI ingredient overlay via `marrow.Ui`.
 ///
-/// Carves around active `UiV2.exclusions` plus `view.extra_exclusions` (open container,
+/// Carves around active `Ui.exclusions` plus `view.extra_exclusions` (open container,
 /// potion effects, recipe book, toasts), supports `< page/total >` and mouse-wheel paging,
-/// draws integer-aligned `18x18` slots with `UiV2.slot_ex` (multi-layer `ItemIconAtlas`),
+/// draws integer-aligned `18x18` slots with `Ui.slot_ex` (multi-layer `ItemIconAtlas`),
 /// edit-mode hidden tints, a highlight-bordered search bar with right-click clear, and
 /// the wrench Config button (`Ctrl+Click` edit/cheat toggle).
 ///
@@ -1702,7 +1702,7 @@ pub fn render_ingredient_overlay_sdk(
     th: kit_vanilla.VanillaTheme,
     view: JeiSdkOverlayView,
     mut out_query: str,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     let blur_pending: bool = false
     let refocus_clicked: bool = false
@@ -1729,12 +1729,12 @@ priv fn jsdk_render_ingredient_overlay_inner(
     search_disabled: bool,
     mut search_refocus_clicked: bool,
     bg_style: GridBgStyle,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let act: JeiGuiSdkAction = JeiGuiSdkAction.none()
     if !view.visible {
         return act
     }
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !(vw > 0.0f32) || !(vh > 0.0f32) {
         return act
     }
@@ -1865,8 +1865,8 @@ priv fn jsdk_render_ingredient_overlay_inner(
                     jsdk_draw_text("", gtxt, sr.x + 2.0f32, sr.y + 1.0f32, JSDK_GROUP_TEXT, true)
                 }
                 if shov && item.key != 0u64 && item.group_count <= 1u32 && !view.edit_mode && !view.cheat_mode {
-                    if (marrow.Input.mouse_buttons() & 1u32) != 0u32 && marrow.drag_payload_is_empty(marrow.UiV2.drag_payload()) {
-                        marrow.UiV2.set_drag_payload(marrow.DragPayload {
+                    if (marrow.Input.mouse_buttons() & 1u32) != 0u32 && marrow.drag_payload_is_empty(marrow.Ui.drag_payload()) {
+                        marrow.Ui.set_drag_payload(marrow.DragPayload {
                             kind: if is_fl { marrow.DRAG_KIND_FLUID } else { marrow.DRAG_KIND_ITEM },
                             key: iv.key,
                             meta_hash: mhash,
@@ -1930,7 +1930,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
     }
 
     // Mouse-wheel paging over header or grid
-    if act.kind == .None && total_pages > 1u32 && marrow.UiV2.hit_test(panel) {
+    if act.kind == .None && total_pages > 1u32 && marrow.Ui.hit_test(panel) {
         let scroll: f32 = marrow.Input.scroll_delta()
         if std.f32.is_finite(scroll) && scroll != 0.0f32 {
             let forward: bool = scroll < 0.0f32
@@ -1940,7 +1940,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 act.index = np
                 act.flags = mflags | JEI_SDK_ACT_FLAG_WHEEL | (if forward { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
                 act.surface = JEI_SDK_SURF_OVERLAY
-                marrow.UiV2.capture_mouse()
+                marrow.Ui.capture_mouse()
             }
         }
     }
@@ -1958,7 +1958,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
         let sense_rc: bool = false
         let sense_dc: bool = false
         if !search_disabled && pending_blur_search {
-            let si: marrow.Interaction = marrow.UiV2.sense(
+            let si: marrow.Interaction = marrow.Ui.sense(
                 "jei.overlay.search",
                 marrow.UiRole.Input,
                 view.search_query,
@@ -1977,7 +1977,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
                     sense_dc = true
                 }
             } else {
-                marrow.UiV2.set_focus(0u64)
+                marrow.Ui.set_focus(0u64)
             }
         }
         if search_disabled || pending_blur_search {
@@ -2004,7 +2004,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
             }
             out_query = view.search_query.clone()
         } else {
-            // `UiV2.text_edit` renders its own black fill (`TEXT_FIELD_BG`), 1px border, and text
+            // `Ui.text_edit` renders its own black fill (`TEXT_FIELD_BG`), 1px border, and text
             // at `edit_r.x + 4`. Inset `edit_r` for clean inner padding, preserve the outer
             // `SearchBackgroundV2` rim (or fallback 1px border), mask `edit_r`'s inner border,
             // and pass `""` as placeholder so text never double-draws.
@@ -2017,7 +2017,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
             } else {
                 search_r
             }
-            let sres: marrow.InputResult = marrow.UiV2.text_edit(
+            let sres: marrow.InputResult = marrow.Ui.text_edit(
                 "jei.overlay.search",
                 view.search_query,
                 "",
@@ -2098,7 +2098,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
 // Public: Left-side Bookmark Overlay
 // ---------------------------------------------------------------------------
 
-/// Renders the left-side JEI bookmark overlay via `marrow.UiV2`.
+/// Renders the left-side JEI bookmark overlay via `marrow.Ui`.
 ///
 /// Supports `< page/total >` and mouse-wheel paging, a collapse/reopen button (`B`),
 /// item bookmarks and exact recipe bookmarks (with pip and summary tooltip),
@@ -2106,7 +2106,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
 pub fn render_bookmark_overlay_sdk(
     th: kit_vanilla.VanillaTheme,
     view: JeiSdkBookmarkView,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     let act: JeiGuiSdkAction = jsdk_render_bookmark_overlay_inner(th, view, mut tt, GridBgStyle.None)
     jsdk_flush_tooltip(tt)
@@ -2118,9 +2118,9 @@ priv fn jsdk_render_bookmark_overlay_inner(
     view: JeiSdkBookmarkView,
     mut tt: JsdkPendingTooltip,
     bg_style: GridBgStyle,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let act: JeiGuiSdkAction = JeiGuiSdkAction.none()
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !(vw > 0.0f32) || !(vh > 0.0f32) {
         return act
     }
@@ -2367,13 +2367,13 @@ priv fn jsdk_render_bookmark_overlay_inner(
                     act.index = view.dragging_index.to_u32()
                     act.aux_index = gi.to_u32()
                     act.flags = act.flags | JEI_SDK_ACT_FLAG_DRAG_DROP
-                    marrow.UiV2.set_drag_payload(marrow.drag_payload_none())
+                    marrow.Ui.set_drag_payload(marrow.drag_payload_none())
                 } else if ctrl && is_lmb {
                     act.kind = .BookmarkReorder
                     act.index = gi.to_u32()
                     act.aux_index = gi.to_u32()
                     act.flags = act.flags | JEI_SDK_ACT_FLAG_DRAG_START
-                    marrow.UiV2.set_drag_payload(marrow.DragPayload {
+                    marrow.Ui.set_drag_payload(marrow.DragPayload {
                         kind: if e.is_fluid { marrow.DRAG_KIND_FLUID } else { marrow.DRAG_KIND_ITEM },
                         key: e.key,
                         meta_hash: e.meta_hash,
@@ -2403,7 +2403,7 @@ priv fn jsdk_render_bookmark_overlay_inner(
     }
 
     // Mouse-wheel paging over bookmark panel
-    if act.kind == .None && total_pages > 1u32 && marrow.UiV2.hit_test(panel) {
+    if act.kind == .None && total_pages > 1u32 && marrow.Ui.hit_test(panel) {
         let scroll: f32 = marrow.Input.scroll_delta()
         if std.f32.is_finite(scroll) && scroll != 0.0f32 {
             let forward: bool = scroll < 0.0f32
@@ -2413,7 +2413,7 @@ priv fn jsdk_render_bookmark_overlay_inner(
                 act.index = np
                 act.flags = mflags | JEI_SDK_ACT_FLAG_WHEEL | (if forward { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
                 act.surface = JEI_SDK_SURF_BOOKMARK
-                marrow.UiV2.capture_mouse()
+                marrow.Ui.capture_mouse()
             }
         }
     }
@@ -2567,13 +2567,13 @@ priv fn jsdk_sense_recipe_arrow(
     progress01: f32,
     r: marrow.Rect,
     mut tt: JsdkPendingTooltip,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
-    let inter: marrow.Interaction = marrow.UiV2.sense_ex(
+    let inter: marrow.Interaction = marrow.Ui.sense_ex(
         id, marrow.UiRole.Button, "Show Recipes", jsdk_clamp01(progress01), false, true, sr,
     )
     if inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
         tt.active = true
         tt.id = "jei.recipe.tooltip"
         tt.title = "Show Recipes"
@@ -2593,7 +2593,7 @@ priv fn jsdk_draw_screen_blits_sdk(
     tick: u64,
     shapeless: bool,
     mut tt: JsdkPendingTooltip,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     let sp: JeiScreenSpec = jei_screen_spec(sid)
     let has_anim_arrow: bool = false
     let has_anim_flame: bool = false
@@ -2719,7 +2719,7 @@ priv fn jsdk_draw_recipe_slot(
     recipe_id: u32,
     mut act: JeiGuiSdkAction,
     mut tt: JsdkPendingTooltip,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let bspr: Option<JeiSpriteId> = match bg {
         .None => .None,
         .Standard => .Some(.Slot),
@@ -2797,7 +2797,7 @@ priv fn jsdk_draw_recipe_card(
     shift: bool,
     mut act: JeiGuiSdkAction,
     mut tt: JsdkPendingTooltip,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let pad: f32 = JEI_RECIPE_BORDER_PADDING.to_f32()
     let bg_r: marrow.Rect = marrow.rect(ox - pad, oy - pad, canvas_w + pad * 2.0f32, canvas_h + badge_h + pad * 2.0f32)
     let dark: bool = jsdk_is_dark(th)
@@ -2821,7 +2821,7 @@ priv fn jsdk_draw_recipe_card(
         if lay == .Crafting && card.shapeless {
             let sh_r: marrow.Rect = marrow.rect(ox + 108.0f32, oy, 8.0f32, 8.0f32)
             let _: bool = draw_jei_sprite_sdk(.IconShapelessIconV2, sh_r, JSDK_WHITE)
-            if marrow.UiV2.hit_test(sh_r) {
+            if marrow.Ui.hit_test(sh_r) {
                 tt.active = true
                 tt.id = "jei.recipe.tooltip"
                 tt.title = "Shapeless Recipe"
@@ -3119,7 +3119,7 @@ priv fn jsdk_draw_recipe_card(
         let ti: marrow.Interaction = jsdk_draw_icon_btn(
             th, "jei.recipe.c${card_idx}.transfer", "+", .Some(.IconRecipeTransfer), card.transfer_enabled, warn_tint, tr,
         )
-        let xfer_hov: bool = ti.hovered || marrow.UiV2.hit_test(tr)
+        let xfer_hov: bool = ti.hovered || marrow.Ui.hit_test(tr)
         if card.missing_input_mask != 0u64 && (xfer_hov || card.flash_missing_inputs) {
             let miss_col: u32 = jei_gui_color_rgba(.RecipeTransferMissingSlotHighlight)
             let mi: u64 = 0u64
@@ -3229,7 +3229,7 @@ priv fn jsdk_draw_recipe_card(
 // Public: Full `RecipesGui` modal (`R` / `U`)
 // ---------------------------------------------------------------------------
 
-/// Renders the centered JEI `RecipesGui` modal on `UiLayer.Popover` via `marrow.UiV2`,
+/// Renders the centered JEI `RecipesGui` modal on `UiLayer.Popover` via `marrow.Ui`,
 /// strictly above `UiLayer.Base` container screens and below `UiLayer.Drag` / `UiLayer.Tooltip`.
 ///
 /// Includes top category tabs with overflow `< >` buttons and scroll-wheel paging,
@@ -3241,7 +3241,7 @@ priv fn jsdk_draw_recipe_card(
 pub fn render_recipe_modal_sdk(
     th: kit_vanilla.VanillaTheme,
     view: JeiSdkRecipeModalView,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     let act: JeiGuiSdkAction = jsdk_render_recipe_modal_inner(th, view, mut tt)
     jsdk_flush_tooltip(tt)
@@ -3258,7 +3258,7 @@ priv fn jsdk_draw_recipe_tabs_pass(
     want_active: bool,
     mut act: JeiGuiSdkAction,
     mut tt: JsdkPendingTooltip,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let ttint: u32 = if dark { 0x6A6E78FFu32 } else { JSDK_WHITE }
     let ti: u64 = tlo
     while ti < thi {
@@ -3274,17 +3274,17 @@ priv fn jsdk_draw_recipe_tabs_pass(
             } else {
                 "jei.recipe.tab.${ti}"
             }
-            let t_inter: marrow.Interaction = marrow.UiV2.sense_ex(
+            let t_inter: marrow.Interaction = marrow.Ui.sense_ex(
                 tab_id, marrow.UiRole.Tab, tab.title, 0.0f32, is_active, true, tr,
             )
             let tspr: JeiSpriteId = if is_active { .TabSelected } else { .TabUnselected }
             if !draw_jei_sprite_sdk(tspr, tr, ttint) {
                 let fb: u32 = if is_active { theme.SPR_TAB_TOP_ON } else { theme.SPR_TAB_TOP_OFF }
-                marrow.UiV2.nine_slice(fb, tr, 1.0f32, false, JSDK_WHITE)
+                marrow.Ui.nine_slice(fb, tr, 1.0f32, false, JSDK_WHITE)
             }
             if tab.icon_key != 0u64 {
                 let tid_str: str = if ti < view.tab_icon_ids.len() { view.tab_icon_ids[ti] } else { "" }
-                marrow.UiV2.item(
+                marrow.Ui.item(
                     "jei.recipe.item.${ti}", jsdk_make_item_view(tab.icon_key, tid_str, 0u64, 1i64, false),
                     marrow.rect(tx + 4.0f32, ty + 4.0f32, 16.0f32, 16.0f32),
                 )
@@ -3304,7 +3304,7 @@ priv fn jsdk_draw_recipe_tabs_pass(
                 tt.mod_name = ""
                 tt.lines.clear()
                 tt.lines.push("${tab.recipe_count} recipes")
-                marrow.UiV2.capture_mouse()
+                marrow.Ui.capture_mouse()
             }
             if act.kind == .None && t_inter.clicked {
                 act.kind = .SelectCategory
@@ -3321,12 +3321,12 @@ priv fn jsdk_render_recipe_modal_inner(
     th: kit_vanilla.VanillaTheme,
     view: JeiSdkRecipeModalView,
     mut tt: JsdkPendingTooltip,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let act: JeiGuiSdkAction = JeiGuiSdkAction.none()
     if !view.visible {
         return act
     }
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !(vw > 0.0f32) || !(vh > 0.0f32) {
         return act
     }
@@ -3346,7 +3346,7 @@ priv fn jsdk_render_recipe_modal_inner(
     if modal.w < 120.0f32 || modal.h < 100.0f32 {
         return act
     }
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     jsdk_fill_rect(marrow.rect(0.0f32, 0.0f32, vw, vh), JSDK_MODAL_DIM_RGBA)
     let mods: u8 = marrow.Input.mods_mask()
     let mflags: u16 = jsdk_mod_flags(mods)
@@ -3401,7 +3401,7 @@ priv fn jsdk_render_recipe_modal_inner(
                     act.flags = mflags | JEI_SDK_ACT_FLAG_NEXT
                     act.surface = JEI_SDK_SURF_RECIPE_MODAL
                 }
-            } else if act.kind == .None && has_scroll && marrow.UiV2.hit_test(tabs_r) {
+            } else if act.kind == .None && has_scroll && marrow.Ui.hit_test(tabs_r) {
                 let fwd: bool = scroll < 0.0f32
                 let (ok, np): (bool, u32) = jsdk_step_page(cur_tpage, tab_pages, fwd, view.wrap_pages)
                 if ok {
@@ -3409,7 +3409,7 @@ priv fn jsdk_render_recipe_modal_inner(
                     act.index = np
                     act.flags = mflags | JEI_SDK_ACT_FLAG_WHEEL | (if fwd { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
                     act.surface = JEI_SDK_SURF_RECIPE_MODAL
-                    marrow.UiV2.capture_mouse()
+                    marrow.Ui.capture_mouse()
                 }
             }
         }
@@ -3461,7 +3461,7 @@ priv fn jsdk_render_recipe_modal_inner(
         let (cat_ri, max_per_col): (JeiRectI, i32) = jei_crafting_stations_rect(view.catalysts.len().to_i32(), ideal, opt_ri.h)
         let cat_r: marrow.Rect = jsdk_to_mrect(cat_ri)
         if !draw_jei_sprite_sdk(.CatalystTabV2, cat_r, side_tint) {
-            marrow.UiV2.nine_slice(if dark { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }, cat_r, 1.0f32, false, JSDK_WHITE)
+            marrow.Ui.nine_slice(if dark { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }, cat_r, 1.0f32, false, JSDK_WHITE)
         }
         let mpc: u64 = if max_per_col > 0i32 { max_per_col.to_u64() } else { 1u64 }
         let ci: u64 = 0u64
@@ -3669,7 +3669,7 @@ priv fn jsdk_render_recipe_modal_inner(
     }
 
     // Mouse-wheel recipe pagination over modal body
-    if act.kind == .None && total_pages > 1u32 && has_scroll && marrow.UiV2.hit_test(body_r) {
+    if act.kind == .None && total_pages > 1u32 && has_scroll && marrow.Ui.hit_test(body_r) {
         let fwd: bool = scroll < 0.0f32
         let (ok, np): (bool, u32) = jsdk_step_page(cur_page, total_pages, fwd, view.wrap_pages)
         if ok {
@@ -3678,11 +3678,11 @@ priv fn jsdk_render_recipe_modal_inner(
             act.category_hash = view.active_category_hash
             act.flags = mflags | JEI_SDK_ACT_FLAG_WHEEL | (if fwd { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
             act.surface = JEI_SDK_SURF_RECIPE_MODAL
-            marrow.UiV2.capture_mouse()
+            marrow.Ui.capture_mouse()
         }
     }
 
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     act
 }
 
@@ -3707,7 +3707,7 @@ pub fn render_jei_hud_sdk(
     modal: JeiSdkRecipeModalView,
     highlight_slots: [JeiSdkHighlightSlot],
     mut out_query: str,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let blur_pending: bool = false
     let refocus_clicked: bool = false
     jsdk_render_hud_inner(
@@ -3735,12 +3735,12 @@ priv fn jsdk_render_hud_inner(
     search_disabled: bool,
     mut search_refocus_clicked: bool,
     bg_style: GridBgStyle,
-) -> JeiGuiSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiGuiSdkAction needs { marrow.Ui, marrow.Input } {
     let bm_tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     let ov_tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     let md_tt: JsdkPendingTooltip = jsdk_tooltip_empty()
     render_inventory_highlight_sdk(overlay.highlight_active, overlay.search_query, highlight_slots)
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let bm_act: JeiGuiSdkAction = jsdk_render_bookmark_overlay_inner(th, bookmarks, mut bm_tt, bg_style)
     let ov_act: JeiGuiSdkAction = jsdk_render_ingredient_overlay_inner(
         th,
@@ -3752,7 +3752,7 @@ priv fn jsdk_render_hud_inner(
         mut search_refocus_clicked,
         bg_style,
     )
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     let md_act: JeiGuiSdkAction = jsdk_render_recipe_modal_inner(th, modal, mut md_tt)
     if md_tt.active {
         jsdk_flush_tooltip(md_tt)
@@ -3850,7 +3850,7 @@ priv fn jsdk_dag_node_rect(ox: f32, oy: f32, p: DagPos) -> marrow.Rect {
     )
 }
 
-priv fn jsdk_dag_hline(x0: f32, x1: f32, y: f32, rgba: u32) -> u32 needs { marrow.UiV2 } {
+priv fn jsdk_dag_hline(x0: f32, x1: f32, y: f32, rgba: u32) -> u32 needs { marrow.Ui } {
     let lo: f32 = kit_vanilla.snap_px(jsdk_min_f32(x0, x1))
     let hi: f32 = kit_vanilla.snap_px(jsdk_max_f32(x0, x1))
     let sy: f32 = kit_vanilla.snap_px(y)
@@ -3862,7 +3862,7 @@ priv fn jsdk_dag_hline(x0: f32, x1: f32, y: f32, rgba: u32) -> u32 needs { marro
     1u32
 }
 
-priv fn jsdk_dag_vline(x: f32, y0: f32, y1: f32, rgba: u32) -> u32 needs { marrow.UiV2 } {
+priv fn jsdk_dag_vline(x: f32, y0: f32, y1: f32, rgba: u32) -> u32 needs { marrow.Ui } {
     let sx: f32 = kit_vanilla.snap_px(x)
     let lo: f32 = kit_vanilla.snap_px(jsdk_min_f32(y0, y1))
     let hi: f32 = kit_vanilla.snap_px(jsdk_max_f32(y0, y1))
@@ -3875,7 +3875,7 @@ priv fn jsdk_dag_vline(x: f32, y0: f32, y1: f32, rgba: u32) -> u32 needs { marro
 }
 
 /// Renders the centered `T` layered-DAG recipe tree and BOM calculator modal on `UiLayer.Popover`
-/// via `marrow.UiV2`, strictly above `UiLayer.Base` container screens.
+/// via `marrow.Ui`, strictly above `UiLayer.Base` container screens.
 ///
 /// Displays `1x` / `16x` / `64x` batch multiplier buttons, `Tree` / `BOM` view tabs,
 /// orthogonal `1px` Manhattan connector edges behind beveled node tiles (preserving full
@@ -3891,12 +3891,12 @@ pub fn render_dag_modal_sdk(
     bom_ids: [str],
     multiplier: i64,
     show_bom: bool,
-) -> JeiDagSdkAction needs { marrow.UiV2, marrow.Input } {
+) -> JeiDagSdkAction needs { marrow.Ui, marrow.Input } {
     let act: JeiDagSdkAction = jsdk_dag_action_none()
     if !view.visible {
         return act
     }
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !(vw > 0.0f32) || !(vh > 0.0f32) {
         return act
     }
@@ -3921,7 +3921,7 @@ pub fn render_dag_modal_sdk(
     let well_br: u32 = if dark { 0x3A3D45FFu32 } else { 0xFFFFFFFFu32 }
     let tt: JsdkPendingTooltip = jsdk_tooltip_empty()
 
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     jsdk_fill_rect(marrow.rect(0.0f32, 0.0f32, vw, vh), JSDK_MODAL_DIM_RGBA)
     jsdk_draw_panel_bg(th, .GuiBackgroundV2, "jei.dag.modal", modal_r, true)
 
@@ -4005,11 +4005,11 @@ pub fn render_dag_modal_sdk(
         jsdk_max_f32(canvas_r.h - 4.0f32, 0.0f32),
     )
 
-    if marrow.UiV2.hit_test(canvas_r) {
+    if marrow.Ui.hit_test(canvas_r) {
         let sc: f32 = marrow.Input.scroll_delta()
         if std.f32.is_finite(sc) && sc != 0.0f32 {
             act.pan_delta_y = sc * 18.0f32
-            marrow.UiV2.capture_mouse()
+            marrow.Ui.capture_mouse()
         }
     }
 
@@ -4019,7 +4019,7 @@ pub fn render_dag_modal_sdk(
     let oy: f32 = kit_vanilla.snap_px(well_in.y + 6.0f32 + pan_y)
     let segs: u32 = 0u32
 
-    marrow.UiV2.push_clip(well_in)
+    marrow.Ui.push_clip(well_in)
     if show_bom {
         let bn: u64 = bom_rows.len()
         if bn == 0u64 {
@@ -4051,7 +4051,7 @@ pub fn render_dag_modal_sdk(
                     }
                     jsdk_draw_text("jei.dag.bom.row.${bi}", shown_nm, name_x, ry + 6.0f32, text_col, dark)
                     jsdk_draw_text("", ratio_s, well_in.x + well_in.w - ratio_w - 4.0f32, ry + 6.0f32, rcol, dark)
-                    if shov || marrow.UiV2.hit_test(marrow.rect(well_in.x, ry, well_in.w, row_h)) {
+                    if shov || marrow.Ui.hit_test(marrow.rect(well_in.x, ry, well_in.w, row_h)) {
                         act.hovered_key = row.key
                         tt.active = true
                         tt.id = "jei.dag.tooltip"
@@ -4122,7 +4122,7 @@ pub fn render_dag_modal_sdk(
                     .Some(s) => s == p.id,
                     .None => false,
                 }
-                let ninter: marrow.Interaction = marrow.UiV2.sense_ex(
+                let ninter: marrow.Interaction = marrow.Ui.sense_ex(
                     "jei.dag.node.${p.id}",
                     marrow.UiRole.Button,
                     p.label,
@@ -4179,7 +4179,7 @@ pub fn render_dag_modal_sdk(
                 if ninter.clicked || slot_clicked {
                     act.clicked_node_id = .Some(p.id)
                 }
-                if ninter.hovered || marrow.UiV2.hit_test(nr) {
+                if ninter.hovered || marrow.Ui.hit_test(nr) {
                     act.hovered_node_id = .Some(p.id)
                     act.hovered_key = p.item_key
                     tt.active = true
@@ -4199,7 +4199,7 @@ pub fn render_dag_modal_sdk(
             ni += 1u64
         }
     }
-    marrow.UiV2.pop_clip()
+    marrow.Ui.pop_clip()
 
     // Footer summary bar
     let sy: f32 = modal_r.y + modal_r.h - 16.0f32
@@ -4218,13 +4218,13 @@ pub fn render_dag_modal_sdk(
     }
     jsdk_draw_text("jei.dag.summary", ui.truncate_text(sum, iw, 1.0f32), ix, sy, text_col, dark)
 
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     jsdk_flush_tooltip(tt)
     act.edge_segments_drawn = segs
     act
 }
 
-priv fn jsdk_draw_toast(msg: str, vw: f32, vh: f32) needs { marrow.UiV2 } {
+priv fn jsdk_draw_toast(msg: str, vw: f32, vh: f32) needs { marrow.Ui } {
     if msg.len() == 0u64 || !(vw > 40.0f32) || !(vh > 40.0f32) {
         return
     }
@@ -4236,9 +4236,9 @@ priv fn jsdk_draw_toast(msg: str, vw: f32, vh: f32) needs { marrow.UiV2 } {
     let px: f32 = std.f32.floor((vw - pw) * 0.5f32)
     let py: f32 = std.f32.floor(jsdk_max_f32(4.0f32, vh - 58.0f32))
     let r: marrow.Rect = marrow.rect(px, py, pw, ph)
-    marrow.UiV2.push_layer(marrow.UiLayer.Tooltip)
+    marrow.Ui.push_layer(marrow.UiLayer.Tooltip)
     jsdk_fill_rect(r, 0x100A12E0u32)
     jsdk_frame_1px(r, 0x555555FFu32)
     jsdk_draw_text("jei.toast", shown, px + 5.0f32, py + 4.0f32, JSDK_WHITE, true)
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
 }

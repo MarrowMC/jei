@@ -847,7 +847,7 @@ priv fn jst_has_node_substr(ctx: ui.UiContext, needle: str) -> bool {
 priv fn jst_run_integrated_500(
     seed: u64,
     sim_h: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
-) -> JstRunDigest needs { marrow.Host } {
+) -> JstRunDigest needs { marrow.Core, marrow.Input } {
     let rng: u64 = seed
     let keys: [u64; 16] = jst_key_table()
     let group_ids: [u64; 4] = [JST_GROUP_WOOL, JST_GROUP_INGOTS, JST_GROUP_GEMS, JST_GROUP_WOOD]

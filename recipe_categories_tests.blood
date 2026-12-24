@@ -720,7 +720,7 @@ test "jcatt_sdk_v2_zero_arg_bmod_entry_hooks_ready" {
     // All 10 0-arg hook entrypoints matching `mods/jei/marrow.blood` and `JEI_MOD_HOOKS_MASK`.
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         on_init()
         on_client_tick()
         on_hud_2d()

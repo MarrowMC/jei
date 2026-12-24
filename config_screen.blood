@@ -1,8 +1,8 @@
 namespace jei
 
-// In-game `marrow.UiV2` JEI Configuration screen (JEI-P2-1).
+// In-game `marrow.Ui` JEI Configuration screen (JEI-P2-1).
 //
-// Uses `kit_vanilla.*_sdk` and `marrow.UiV2` exclusively so every panel,
+// Uses `kit_vanilla.*_sdk` and `marrow.Ui` exclusively so every panel,
 // tab, recessed well, checkbox, cycle button, integer stepper, and scrollbar
 // renders on the integer pixel grid with authentic Minecraft 9-slice bevels
 // (`radius_px = 0`). Zero heap allocation inside the returned `@derive(Copy)`
@@ -40,18 +40,18 @@ priv const JCS_COLOR_WHITE: u32 = 0xFFFFFFFFu32
 priv const JCS_COLOR_ROW_ALT_DARK: u32 = 0x00000022u32
 priv const JCS_COLOR_ROW_ALT_LIGHT: u32 = 0x00000010u32
 
-// Shared crisp integer-snapped `marrow.UiV2` primitive helpers reused by the
+// Shared crisp integer-snapped `marrow.Ui` primitive helpers reused by the
 // P2 UI modules inside `namespace jei`.
 priv fn jcs_rect_finite(r: marrow.Rect) -> bool {
     std.f32.is_finite(r.x) && std.f32.is_finite(r.y) && std.f32.is_finite(r.w) && std.f32.is_finite(r.h)
 }
 
-priv fn jcs_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
+priv fn jcs_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !jcs_rect_finite(sr) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) || (rgba & 0xFFu32) == 0u32 {
         return
     }
-    marrow.UiV2.surface(
+    marrow.Ui.surface(
         sr,
         marrow.SurfaceStyle {
             mode: marrow.SURF_SOLID_RECT
@@ -66,12 +66,12 @@ priv fn jcs_fill_rect(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
     )
 }
 
-priv fn jcs_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.UiV2 } {
+priv fn jcs_frame_1px(r: marrow.Rect, rgba: u32) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !jcs_rect_finite(sr) || !(sr.w >= 1.0f32) || !(sr.h >= 1.0f32) || (rgba & 0xFFu32) == 0u32 {
         return
     }
-    marrow.UiV2.surface(
+    marrow.Ui.surface(
         sr,
         marrow.SurfaceStyle {
             mode: marrow.SURF_SOLID_RECT
@@ -117,7 +117,7 @@ priv fn jcs_bytes_to_str(b: std.bytes.Bytes) -> str {
     std.text.from_utf8_lossy(b.view_of())
 }
 
-priv fn jcs_draw_text(content: str, x: f32, y: f32, rgba: u32, shadow: bool) needs { marrow.UiV2 } {
+priv fn jcs_draw_text(content: str, x: f32, y: f32, rgba: u32, shadow: bool) needs { marrow.Ui } {
     if content.len() == 0u64 || (rgba & 0xFFu32) == 0u32 || !std.f32.is_finite(x) || !std.f32.is_finite(y) {
         return
     }
@@ -126,7 +126,7 @@ priv fn jcs_draw_text(content: str, x: f32, y: f32, rgba: u32, shadow: bool) nee
     } else {
         marrow.GLYPH_FLAG_NO_NODE
     }
-    marrow.UiV2.glyph_run("", content, kit_vanilla.snap_px(x), kit_vanilla.snap_px(y), 0u8, 1.0f32, rgba, flags)
+    marrow.Ui.glyph_run("", content, kit_vanilla.snap_px(x), kit_vanilla.snap_px(y), 0u8, 1.0f32, rgba, flags)
 }
 
 /// Top-level tabbed section inside the JEI Config Screen.
@@ -920,7 +920,7 @@ pub fn config_screen_rect(viewport_w: f32, viewport_h: f32) -> marrow.Rect {
     kit_vanilla.snap_rect(marrow.rect((vw - w) * 0.5f32, (vh - h) * 0.5f32, w, h))
 }
 
-priv fn jcs_draw_row_stripe(th: kit_vanilla.VanillaTheme, row_idx: u32, r: marrow.Rect) needs { marrow.UiV2 } {
+priv fn jcs_draw_row_stripe(th: kit_vanilla.VanillaTheme, row_idx: u32, r: marrow.Rect) needs { marrow.Ui } {
     if (row_idx & 1u32) == 1u32 {
         let col: u32 = if jcs_is_dark(th) { JCS_COLOR_ROW_ALT_DARK } else { JCS_COLOR_ROW_ALT_LIGHT }
         jcs_fill_rect(r, col)
@@ -939,7 +939,7 @@ priv fn jcs_row_toggle(
     cur: bool,
     r: marrow.Rect,
     mut act: ConfigScreenAction,
-) -> (bool, ConfigScreenAction) needs { marrow.UiV2 } {
+) -> (bool, ConfigScreenAction) needs { marrow.Ui } {
     jcs_draw_row_stripe(th, row_idx, r)
     let pad_r: marrow.Rect = marrow.rect(r.x + 4.0f32, r.y + 1.0f32, jcs_max_f32(r.w - 8.0f32, 0.0f32), r.h - 2.0f32)
     let id: str = "jei.cfg.row.${tab_u}.${row_idx}"
@@ -962,7 +962,7 @@ priv fn jcs_row_cycle(
     cur: u32,
     r: marrow.Rect,
     mut act: ConfigScreenAction,
-) -> (u32, ConfigScreenAction) needs { marrow.UiV2 } {
+) -> (u32, ConfigScreenAction) needs { marrow.Ui } {
     jcs_draw_row_stripe(th, row_idx, r)
     let ctrl_w: f32 = kit_vanilla.snap_px(jcs_min_f32(116.0f32, jcs_max_f32(r.w * 0.44f32, 60.0f32)))
     let ly: f32 = kit_vanilla.snap_px(r.y + (r.h - 9.0f32) * 0.5f32)
@@ -987,7 +987,7 @@ priv fn jcs_row_search_mode(
     cur: SearchPrefixMode,
     r: marrow.Rect,
     mut act: ConfigScreenAction,
-) -> (SearchPrefixMode, ConfigScreenAction) needs { marrow.UiV2 } {
+) -> (SearchPrefixMode, ConfigScreenAction) needs { marrow.Ui } {
     let opts: [str; 3] = ["Enabled", "Require Prefix", "Disabled"]
     let (next_u, next_act): (u32, ConfigScreenAction) = jcs_row_cycle(
         th,
@@ -1013,7 +1013,7 @@ priv fn jcs_row_int_stepper(
     step: i32,
     r: marrow.Rect,
     mut act: ConfigScreenAction,
-) -> (i32, ConfigScreenAction) needs { marrow.UiV2 } {
+) -> (i32, ConfigScreenAction) needs { marrow.Ui } {
     jcs_draw_row_stripe(th, row_idx, r)
     let ly: f32 = kit_vanilla.snap_px(r.y + (r.h - 9.0f32) * 0.5f32)
     kit_vanilla.mc_label_sdk(th, "", label, r.x + 4.0f32, ly)
@@ -1028,7 +1028,7 @@ priv fn jcs_row_int_stepper(
     let dec_hit: bool = kit_vanilla.mc_button_sdk(th, dec_id, "-", cur > lo, marrow.rect(sx, by, JCS_STEP_BTN_W, bh))
     let val_r: marrow.Rect = marrow.rect(sx + JCS_STEP_BTN_W, by, JCS_STEP_VAL_W, bh)
     let well_spr: u32 = if jcs_is_dark(th) { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
-    marrow.UiV2.nine_slice(well_spr, val_r, 1.0f32, false, JCS_COLOR_WHITE)
+    marrow.Ui.nine_slice(well_spr, val_r, 1.0f32, false, JCS_COLOR_WHITE)
     let inc_hit: bool = kit_vanilla.mc_button_sdk(
         th,
         inc_id,
@@ -1047,7 +1047,7 @@ priv fn jcs_row_int_stepper(
         cur
     }
     let txt: str = "${next}"
-    let tw: f32 = marrow.UiV2.measure_text(txt, 0u8, 1.0f32, 0u8)
+    let tw: f32 = marrow.Ui.measure_text(txt, 0u8, 1.0f32, 0u8)
     let tx: f32 = val_r.x + jcs_max_f32((val_r.w - tw) * 0.5f32, 2.0f32)
     jcs_draw_text(txt, tx, ly, th.tokens.text_primary, jcs_is_dark(th))
     if next != cur {
@@ -1059,7 +1059,7 @@ priv fn jcs_row_int_stepper(
     (next, act)
 }
 
-/// Renders the full in-game JEI Config Screen using `kit_vanilla.*_sdk` and `marrow.UiV2`.
+/// Renders the full in-game JEI Config Screen using `kit_vanilla.*_sdk` and `marrow.Ui`.
 ///
 /// Always returns a compact `@derive(Copy)` `ConfigScreenAction` (`<= 64 B`) and balances
 /// `push_layer`/`pop_layer` and `push_clip`/`pop_clip` on every exit path.
@@ -1068,7 +1068,7 @@ pub fn render_config_screen_sdk(
     mut st: ConfigScreenState,
     mut cfg: JeiConfig,
     panel_r: marrow.Rect,
-) -> ConfigScreenAction needs { marrow.UiV2 } {
+) -> ConfigScreenAction needs { marrow.Ui } {
     let act: ConfigScreenAction = ConfigScreenAction.none(st.active_tab)
     if !st.open {
         return act
@@ -1078,7 +1078,7 @@ pub fn render_config_screen_sdk(
         return act
     }
 
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     kit_vanilla.container_panel_sdk(th, "jei.cfg.panel", "JEI Configuration", sr)
 
     let rail_w: f32 = kit_vanilla.snap_px(jcs_min_f32(JCS_TAB_RAIL_W, sr.w * 0.32f32))
@@ -1100,7 +1100,7 @@ pub fn render_config_screen_sdk(
                 if st.active_tab != tab_val {
                     st.active_tab = tab_val
                     st.listening_keybind = -1i32
-                    marrow.UiV2.set_scroll_offset("jei.cfg.scroll", 0.0f32)
+                    marrow.Ui.set_scroll_offset("jei.cfg.scroll", 0.0f32)
                     act.kind = .TabChanged
                     act.tab = tab_val
                 }
@@ -1127,7 +1127,7 @@ pub fn render_config_screen_sdk(
         CONFIG_ROW_HEIGHT,
     )
 
-    marrow.UiV2.push_clip(inner_r)
+    marrow.Ui.push_clip(inner_r)
     let tab_u: u32 = ConfigTab.to_u32(st.active_tab)
     let base_y: f32 = kit_vanilla.snap_px(inner_r.y + 2.0f32 - scroll_y)
     let rw: f32 = inner_r.w
@@ -1451,7 +1451,7 @@ pub fn render_config_screen_sdk(
             }
         },
     }
-    marrow.UiV2.pop_clip()
+    marrow.Ui.pop_clip()
 
     // Footer buttons: Reset Defaults (left) and Done (right).
     let foot_y: f32 = sr.y + sr.h - JCS_FOOTER_H + 4.0f32
@@ -1478,6 +1478,6 @@ pub fn render_config_screen_sdk(
         st.dirty = true
     }
     act.tab = st.active_tab
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     act
 }

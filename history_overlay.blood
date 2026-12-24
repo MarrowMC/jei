@@ -2,7 +2,7 @@ namespace jei
 
 // `LookupHistoryOverlay` anchored on `LEFT` or `RIGHT` with a dashed `0xFF959595`
 // divider (Marrow RGBA `0x959595FF`), persistent `"B"` collapse and `"H"` history
-// toggle buttons, and clickable recent lookup slots rendered via `marrow.UiV2`
+// toggle buttons, and clickable recent lookup slots rendered via `marrow.Ui`
 // (JEI-P2-2).
 
 /// Upstream JEI ARGB color for the dashed lookup-history divider (`0xFF959595`).
@@ -262,7 +262,7 @@ pub fn lookup_history_compute_layout(
 
 /// Draws a sharp horizontal dashed line (`8px` dash, `6px` gap, `1px` tall) starting at `(x, y)`
 /// across `width` logical pixels with packed RGBA `rgba`.
-pub fn render_dashed_divider_sdk(x: f32, y: f32, width: f32, rgba: u32) needs { marrow.UiV2 } {
+pub fn render_dashed_divider_sdk(x: f32, y: f32, width: f32, rgba: u32) needs { marrow.Ui } {
     if !(width > 0.0f32) || !std.f32.is_finite(width) || !std.f32.is_finite(x) || !std.f32.is_finite(y)
         || (rgba & 0xFFu32) == 0u32
     {
@@ -324,7 +324,7 @@ pub fn LookupHistoryAction.none() -> LookupHistoryAction {
 }
 
 /// Renders the `LookupHistoryOverlay` and its persistent `"B"` / `"H"` toggle buttons using
-/// `kit_vanilla.*_sdk` and `marrow.UiV2`.
+/// `kit_vanilla.*_sdk` and `marrow.Ui`.
 ///
 /// The `"B"` and `"H"` buttons remain visible even when `ov.bookmarks_visible` is `false`
 /// so players can always re-expand the bookmark rail or toggle lookup history.
@@ -333,7 +333,7 @@ pub fn render_lookup_history_sdk(
     mut ov: LookupHistoryOverlay,
     area: marrow.Rect,
     draw_bg: bool,
-) -> LookupHistoryAction needs { marrow.UiV2 } {
+) -> LookupHistoryAction needs { marrow.Ui } {
     let act: LookupHistoryAction = LookupHistoryAction.none()
     let lay: LookupHistoryLayout = lookup_history_compute_layout(area, ov.max_rows, ov.side, draw_bg)
     if !(lay.bookmarks_btn.w > 0.0f32) {
@@ -353,7 +353,7 @@ pub fn render_lookup_history_sdk(
         jcs_frame_1px(lay.bookmarks_btn, JHO_ACTIVE_RIM_RGBA)
     }
     if bm_inter.hovered {
-        marrow.UiV2.tooltip("jei.history.tip.b", "Toggle Bookmarks")
+        marrow.Ui.tooltip("jei.history.tip.b", "Toggle Bookmarks")
     }
 
     let h_icon: JeiSpriteId = if ov.enabled { .IconHistoryButtonEnabled } else { .IconHistoryButtonDisabled }
@@ -368,7 +368,7 @@ pub fn render_lookup_history_sdk(
         jcs_frame_1px(lay.history_btn, JHO_ACTIVE_RIM_RGBA)
     }
     if h_inter.hovered {
-        marrow.UiV2.tooltip("jei.history.tip.h", "Toggle Lookup History")
+        marrow.Ui.tooltip("jei.history.tip.h", "Toggle Lookup History")
     }
 
     if !ov.enabled || ov.entries.len() == 0u64 || lay.cols == 0u32 {
@@ -384,7 +384,7 @@ pub fn render_lookup_history_sdk(
             lay.grid_rect.h + pad * 2.0f32,
         )
         let spr: u32 = if jcs_is_dark(th) { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
-        marrow.UiV2.nine_slice(spr, bg_r, 1.0f32, false, JHO_COLOR_WHITE)
+        marrow.Ui.nine_slice(spr, bg_r, 1.0f32, false, JHO_COLOR_WHITE)
     }
 
     // Dashed 0xFF959595 (ARGB) / 0x959595FF (Marrow RGBA) divider above the history grid.
@@ -419,7 +419,7 @@ pub fn render_lookup_history_sdk(
         iv.count_i64 = 1i64
         iv.is_fluid = ov.entries[i].is_fluid
         let sa: marrow.SlotAction = kit_vanilla.mc_slot_sdk(th, "jei.history.slot.${i}", iv, slot_flags, sr)
-        if marrow.UiV2.hit_test(sr) {
+        if marrow.Ui.hit_test(sr) {
             act.hovered_index = i.to_i32()
             act.hovered_key = ov.entries[i].key
         }

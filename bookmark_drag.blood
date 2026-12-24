@@ -6,7 +6,7 @@ namespace jei
 //
 // Operates directly on `BookmarkGroupBook` (`groups_search.blood`) and canonical
 // colors from `gui_atlas_map.blood` (`BookmarkDragPageFlipHint` and
-// `BookmarkDragPageFlipHighlight`). All UI widgets render through `marrow.UiV2`
+// `BookmarkDragPageFlipHighlight`). All UI widgets render through `marrow.Ui`
 // and `kit_vanilla.*_sdk` with `radius_px = 0`.
 
 /// Default hover dwell duration in milliseconds before flipping a bookmark page while dragging.
@@ -43,7 +43,7 @@ priv const JBD_BTN_W: f32 = 16.0f32
 priv const JBD_BTN_GAP: f32 = 2.0f32
 
 // ---------------------------------------------------------------------------
-// 1. Bookmark group CRUD state and UiV2 renderer
+// 1. Bookmark group CRUD state and Ui renderer
 // ---------------------------------------------------------------------------
 
 /// Active inline editing mode of `BookmarkGroupCrudState`.
@@ -246,7 +246,7 @@ pub fn render_bookmark_group_bar_sdk(
     mut st: BookmarkGroupCrudState,
     mut book: BookmarkGroupBook,
     bar_rect: marrow.Rect,
-) -> BookmarkGroupCrudEvent needs { marrow.UiV2 } {
+) -> BookmarkGroupCrudEvent needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(bar_rect)
     if !jcs_rect_finite(sr) || !(sr.w >= 96.0f32) || !(sr.h >= 14.0f32) || book.groups.len() == 0u64 {
         return .None
@@ -301,12 +301,12 @@ pub fn render_bookmark_group_bar_sdk(
 
     let pop_w: f32 = kit_vanilla.snap_px(jcs_max_f32(sr.w, JBD_POPUP_MIN_W))
     let pop_r: marrow.Rect = marrow.rect(sr.x, sr.y + sr.h + 2.0f32, pop_w, JBD_POPUP_H)
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let panel_spr: u32 = if jcs_is_dark(th) { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }
-    marrow.UiV2.nine_slice(panel_spr, pop_r, 1.0f32, false, JBD_COLOR_WHITE)
-    let p_inter: marrow.Interaction = marrow.UiV2.sense("jei.bm.grp.popup", marrow.UiRole.Popover, "Group", pop_r)
+    marrow.Ui.nine_slice(panel_spr, pop_r, 1.0f32, false, JBD_COLOR_WHITE)
+    let p_inter: marrow.Interaction = marrow.Ui.sense("jei.bm.grp.popup", marrow.UiRole.Popover, "Group", pop_r)
     if p_inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
 
     let ix: f32 = pop_r.x + JBD_POPUP_PAD
@@ -322,9 +322,9 @@ pub fn render_bookmark_group_bar_sdk(
         kit_vanilla.mc_label_sdk(th, "", msg, ix + 2.0f32, top_r.y + 3.0f32)
     } else {
         let well_spr: u32 = if jcs_is_dark(th) { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
-        marrow.UiV2.nine_slice(well_spr, top_r, 1.0f32, false, JBD_COLOR_WHITE)
+        marrow.Ui.nine_slice(well_spr, top_r, 1.0f32, false, JBD_COLOR_WHITE)
         let ph: str = if st.mode == .Creating { "New group..." } else { "Group name..." }
-        let res: marrow.InputResult = marrow.UiV2.text_edit(
+        let res: marrow.InputResult = marrow.Ui.text_edit(
             "jei.bm.grp.draft",
             st.name_draft,
             ph,
@@ -351,7 +351,7 @@ pub fn render_bookmark_group_bar_sdk(
         BookmarkGroupCrudState.cancel(mut st)
     }
 
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_layer()
     ev
 }
 
@@ -577,14 +577,14 @@ pub fn calc_bookmark_insertion_bar(
     marrow.rect(bx, by, BOOKMARK_INSERT_BAR_W, kit_vanilla.snap_px(pitch))
 }
 
-/// Draws the sharp `2px` green vertical drop-insertion bar via `marrow.UiV2`.
+/// Draws the sharp `2px` green vertical drop-insertion bar via `marrow.Ui`.
 pub fn render_bookmark_drop_indicator_sdk(
     grid_rect: marrow.Rect,
     cols: u32,
     pitch: f32,
     page_offset: u32,
     insert_index: u32,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let bar: marrow.Rect = calc_bookmark_insertion_bar(grid_rect, cols, pitch, page_offset, insert_index)
     jcs_fill_rect(bar, JBD_INSERT_BAR_RGBA)
 }
@@ -744,7 +744,7 @@ pub fn render_page_flip_zone_sdk(
     r: marrow.Rect,
     state: PageFlipVisualState,
     progress01: f32,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     if state == .Idle {
         return
     }

@@ -311,7 +311,7 @@ priv fn jhk_world_render_is_stale(box_val: JhkLiveBox) -> bool {
         && (box_val.hud_frames - box_val.last_world_render_hud_frame) > JHK_WORLD_RENDER_STALE_FRAMES
 }
 
-priv fn jhk_is_world_active(box_val: JhkLiveBox) -> bool needs { marrow.Core } {
+priv fn jhk_is_world_active(box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Gpu } {
     if box_val.snap.screen_open {
         return true
     }
@@ -321,7 +321,7 @@ priv fn jhk_is_world_active(box_val: JhkLiveBox) -> bool needs { marrow.Core } {
     if box_val.in_world {
         return true
     }
-    if jhk_camera_pose_is_live(marrow.Core.camera_pose()) {
+    if jhk_camera_pose_is_live(marrow.Gpu.camera_pose()) {
         return true
     }
     marrow.Core.cfg_get_str("world_dir", "").len() > 0u64
@@ -408,7 +408,7 @@ priv fn jhk_is_search_focused(box_val: JhkLiveBox) -> bool {
         || box_val.snap.search_focused
 }
 
-priv fn jhk_dismiss_search_focus(mut box_val: JhkLiveBox) -> bool needs { marrow.UiV2 } {
+priv fn jhk_dismiss_search_focus(mut box_val: JhkLiveBox) -> bool needs { marrow.Ui } {
     let was_focused: bool = box_val.state.key_focus == KeyFocus.TextInput
     let was_sdk: bool = box_val.sdk_search_owned
     let was_key: bool = box_val.search_focus_from_key
@@ -424,36 +424,36 @@ priv fn jhk_dismiss_search_focus(mut box_val: JhkLiveBox) -> bool needs { marrow
     box_val.sdk_search_owned = false
     box_val.search_focus_from_key = false
     box_val.snap.search_focused = false
-    marrow.UiV2.set_focus(0u64)
+    marrow.Ui.set_focus(0u64)
     true
 }
 
 @budget(max_heap_allocs: 0)
-priv fn jhk_probe_clot_section_len(section_id: u8) -> i64 needs { marrow.DataV2 } {
+priv fn jhk_probe_clot_section_len(section_id: u8) -> i64 needs { marrow.Data } {
     let probe: [u8; 0] = []
-    marrow.DataV2.read_clot_section(section_id, mut probe)
+    marrow.Data.read_clot_section(section_id, mut probe)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn jhk_clot_section_became_new(section_id: u8, cached_len: i64) -> bool needs { marrow.DataV2 } {
+priv fn jhk_clot_section_became_new(section_id: u8, cached_len: i64) -> bool needs { marrow.Data } {
     let cur: i64 = jhk_probe_clot_section_len(section_id)
     cur > 0i64 && cur <= JHK_MAX_CLOT_SECTION_BYTES && cur != cached_len
 }
 
 @budget(max_heap_allocs: 0)
-priv fn jhk_clot_sections_changed(mcnt_len: i64, mrc2_len: i64, mloc_len: i64) -> bool needs { marrow.DataV2 } {
+priv fn jhk_clot_sections_changed(mcnt_len: i64, mrc2_len: i64, mloc_len: i64) -> bool needs { marrow.Data } {
     jhk_clot_section_became_new(content.SECT_CONTENT_DEFS.to_u8(), mcnt_len)
         || jhk_clot_section_became_new(content.SECT_RECIPE_GRAPH.to_u8(), mrc2_len)
         || jhk_clot_section_became_new(content.SECT_LOCALIZATION.to_u8(), mloc_len)
 }
 
-priv fn jhk_read_clot_section(section_id: u8) -> Vec<u8> needs { marrow.DataV2 } {
+priv fn jhk_read_clot_section(section_id: u8) -> Vec<u8> needs { marrow.Data } {
     let total: i64 = jhk_probe_clot_section_len(section_id)
     if total <= 0i64 || total > JHK_MAX_CLOT_SECTION_BYTES {
         return Vec.new<u8>()
     }
     let buf: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
-    let got: i64 = marrow.DataV2.read_clot_section(section_id, mut buf.view_of_mut())
+    let got: i64 = marrow.Data.read_clot_section(section_id, mut buf.view_of_mut())
     if got != total {
         return Vec.new<u8>()
     }
@@ -544,7 +544,7 @@ pub struct JeiLiveSnapshot {
     pub active_screen_id: u32
     /// Active open container screen monotonic revision (`0` when closed).
     pub active_screen_rev: u32
-    /// Recipe count loaded from `MRC2` or reported by `marrow.DataV2.recipe_count`.
+    /// Recipe count loaded from `MRC2` or reported by `marrow.Data.recipe_count`.
     pub loaded_recipe_count: u32
     /// Catalog entry count populated from `MCNT`.
     pub loaded_catalog_count: u32
@@ -719,7 +719,7 @@ pub fn jei_decode_live_snapshot(raw: [u8]) -> Option<JeiLiveSnapshot> {
 }
 
 /// Encodes a staged camera pose `(dim, x, y, z)` into `JEI_CAMERA_BLOB_BYTES` (`28`) bytes
-/// for `on_world_render_instanced`, overriding live `marrow.Core.camera_pose()` when present.
+/// for `on_world_render_instanced`, overriding live `marrow.Gpu.camera_pose()` when present.
 pub fn jei_encode_camera_pose(dim: i32, x: f64, y: f64, z: f64) -> [u8; 28] {
     let out: [u8; 28] = [0u8; 28]
     std.bytes.store_u32_le_slice(mut out, 0u64, dim.to_u32())
@@ -910,11 +910,11 @@ priv struct JhkLiveBox {
     pub last_transfer_missing_count: u8
     /// Wall-clock millisecond deadline after which the post-transfer red flash clears.
     pub last_transfer_expire_ms: u64
-    /// `true` while JEI owns an active cross-mod `UiV2` ghost-drag payload from an overlay slot.
+    /// `true` while JEI owns an active cross-mod `Ui` ghost-drag payload from an overlay slot.
     pub ghost_drag_owned: bool
     /// `true` when primary mouse button was held during the previous HUD frame.
     pub ghost_drag_prev_lmb: bool
-    /// `true` while the `UiV2` SDK `jei.overlay.search` text field owns focused typing so
+    /// `true` while the `Ui` SDK `jei.overlay.search` text field owns focused typing so
     /// `on_client_tick` skips `marrow.Input.typed_chars` and avoids double-typing.
     pub sdk_search_owned: bool
     /// `true` when `Ctrl+F` (`focus_search`) granted search focus without an SDK text-field click.
@@ -999,7 +999,7 @@ priv struct JhkLiveBox {
     pub last_config_rect: marrow.Rect
     /// Previous `host_screen_open` observed for auto-closing modals on screen exit.
     pub prev_host_screen_open: bool
-    /// Previous `marrow.Core.gui_screen_id()` observed while `prev_host_screen_open` was `true`.
+    /// Previous `marrow.Ui.gui_screen_id()` observed while `prev_host_screen_open` was `true`.
     pub prev_host_screen_id: u32
     /// Previous vanilla container kind observed while `prev_host_screen_open` was `true`.
     pub prev_host_vanilla_kind: u8
@@ -1035,7 +1035,7 @@ priv struct JhkLiveHydrationInfo {
     pub mmdl_sec_len: i64
     /// Cached `.clot` section 13 (`MLOC2`) byte length (`-1` when absent).
     pub mloc_sec_len: i64
-    /// Active screen ID synced from `Core.gui_screen_id()`.
+    /// Active screen ID synced from `Ui.gui_screen_id()`.
     pub active_screen_id: u32
     /// `true` when cheat mode is currently enabled.
     pub cheat_mode: bool
@@ -1498,14 +1498,14 @@ priv fn jhk_find_external_center_exclusion_ex(
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
     self_cfg: marrow.Rect,
-) -> marrow.Rect needs { marrow.UiV2 } {
+) -> marrow.Rect needs { marrow.Ui } {
     let zero: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
-    let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
     if !std.f32.is_finite(vw) || !std.f32.is_finite(vh) || !(vw > 0.0f32) || !(vh > 0.0f32) {
         return zero
     }
     let ex_raw: [marrow.Rect; 16] = [zero; 16]
-    let ex_n: u32 = marrow.UiV2.exclusions(mut ex_raw)
+    let ex_n: u32 = marrow.Ui.exclusions(mut ex_raw)
     if ex_n == 0u32 {
         return zero
     }
@@ -1534,7 +1534,7 @@ priv fn jhk_find_external_center_exclusion(
     self_ov: marrow.Rect,
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
-) -> marrow.Rect needs { marrow.UiV2 } {
+) -> marrow.Rect needs { marrow.Ui } {
     jhk_find_external_center_exclusion_ex(self_ov, self_bm, self_modal, marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32))
 }
 
@@ -1543,7 +1543,7 @@ priv fn jhk_is_marrow_screen_open_with(
     self_ov: marrow.Rect,
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
-) -> bool needs { marrow.Core, marrow.UiV2 } {
+) -> bool needs { marrow.Core, marrow.Ui } {
     jhk_is_marrow_screen_open_ex(self_ov, self_bm, self_modal, marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32))
 }
 
@@ -1553,8 +1553,8 @@ priv fn jhk_is_marrow_screen_open_ex(
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
     self_cfg: marrow.Rect,
-) -> bool needs { marrow.Core, marrow.UiV2 } {
-    if marrow.Core.gui_screen_id() != 0u32
+) -> bool needs { marrow.Core, marrow.Ui } {
+    if marrow.Ui.gui_screen_id() != 0u32
         || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, ""))
     {
         return true
@@ -1570,19 +1570,19 @@ priv fn jhk_is_hud_suppressed_with(
     self_ov: marrow.Rect,
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
-) -> bool needs { marrow.Core, marrow.UiV2 } {
+) -> bool needs { marrow.Core, marrow.Ui } {
     if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_HUD_HIDDEN_CFG_KEY, ""))
         || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
     {
         return true
     }
     jhk_cfg_is_falsy(marrow.Core.cfg_get_str(JHK_MC_CONTAINER_SCREEN_CFG_KEY, ""))
-        && marrow.Core.gui_screen_open()
+        && marrow.Ui.gui_screen_open()
         && !jhk_is_marrow_screen_open_with(self_ov, self_bm, self_modal)
 }
 
 @budget(max_heap_allocs: 0)
-priv fn jhk_is_hud_suppressed() -> bool needs { marrow.Core, marrow.UiV2 } {
+priv fn jhk_is_hud_suppressed() -> bool needs { marrow.Core, marrow.Ui } {
     let zero: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
     jhk_is_hud_suppressed_with(zero, zero, zero)
 }
@@ -1593,7 +1593,7 @@ priv fn jhk_vanilla_container_kind_with(
     self_ov: marrow.Rect,
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
-) -> u8 needs { marrow.Core, marrow.UiV2 } {
+) -> u8 needs { marrow.Core, marrow.Ui } {
     if !host_screen_open || jhk_is_marrow_screen_open_with(self_ov, self_bm, self_modal) {
         return JHK_VANILLA_KIND_NONE
     }
@@ -1612,7 +1612,7 @@ priv fn jhk_is_mc_creative_search_with(
     self_ov: marrow.Rect,
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
-) -> bool needs { marrow.Core, marrow.UiV2 } {
+) -> bool needs { marrow.Core, marrow.Ui } {
     host_screen_open
         && !jhk_is_marrow_screen_open_with(self_ov, self_bm, self_modal)
         && jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_CREATIVE_SEARCH_CFG_KEY, ""))
@@ -1857,7 +1857,7 @@ priv fn jhk_apply_populate_meta(mut box_val: JhkLiveBox, meta: JhkPopulateMeta) 
 priv fn jhk_check_live_sources_dirty(
     box_val: JhkLiveBox,
     check_vcat: bool,
-) -> bool needs { marrow.Core, marrow.DataV2 } {
+) -> bool needs { marrow.Core, marrow.Data } {
     if jhk_clot_sections_changed(box_val.mcnt_sec_len, box_val.mrc2_sec_len, box_val.mloc_sec_len) {
         return true
     }
@@ -1887,7 +1887,7 @@ priv fn jhk_check_live_sources_dirty(
 
 priv fn jhk_ensure_assets_loaded(
     mut box_val: JhkLiveBox,
-) needs { marrow.Core, marrow.Assets, marrow.DataV2, marrow.Save } {
+) needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } {
     if box_val.assets_loaded {
         return
     }
@@ -1908,7 +1908,7 @@ priv fn jhk_ensure_assets_loaded(
     box_val.snap.loaded_recipe_count = if local_rec > 0u32 {
         local_rec
     } else {
-        marrow.DataV2.recipe_count()
+        marrow.Data.recipe_count()
     }
     jhk_log_catalog_icon_gaps(box_val.state)
     box_val.assets_loaded = true
@@ -2732,11 +2732,11 @@ priv fn jhk_scan_datav2_table(
     table_idx: u8,
     res_kind: u8,
     kind_title: str,
-) needs { marrow.DataV2 } {
+) needs { marrow.Data } {
     let empty_tags: [str; 0] = []
     let def_id: u32 = 0u32
     while def_id < JHK_MAX_DATAV2_SCAN {
-        let .Some(h) = marrow.DataV2.canonical_hash(table_idx, def_id) else {
+        let .Some(h) = marrow.Data.canonical_hash(table_idx, def_id) else {
             break
         }
         if h != 0u64 && seen.get_view(h).is_none() {
@@ -2781,7 +2781,7 @@ priv fn jhk_scan_datav2_table(
 priv fn jhk_populate_catalog_from_datav2_and_vanilla(
     mut st: JeiRuntimeState,
     had_explicit_mcnt: bool,
-) needs { marrow.DataV2 } {
+) needs { marrow.Data } {
     // Preserve an already-hydrated explicit `MCNT` catalog when a reload has no fresh `MCNT` blob.
     if had_explicit_mcnt && st.catalog.entries.len() > 0u64 {
         return
@@ -2798,9 +2798,9 @@ priv fn jhk_populate_catalog_from_datav2_and_vanilla(
         ei += 1u64
     }
 
-    // SDK v2 `marrow.DataV2` currently exposes `tag_has`, `recipe_count`, `find_def_id`, and
+    // SDK v2 `marrow.Data` currently exposes `tag_has`, `recipe_count`, `find_def_id`, and
     // `canonical_hash` (not raw `read_bin_subtable` / `content_defs` / `recipe_graph` blobs).
-    // Enumerate every dense `MCNT` block/item/fluid/chemical hash exposed by `DataV2.canonical_hash`.
+    // Enumerate every dense `MCNT` block/item/fluid/chemical hash exposed by `Data.canonical_hash`.
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_ITEM.to_u8(), content.RES_KIND_ITEM, "Item")
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_BLOCK.to_u8(), content.RES_KIND_BLOCK, "Block")
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_FLUID.to_u8(), content.RES_KIND_FLUID, "Fluid")
@@ -3258,7 +3258,7 @@ priv fn jhk_apply_mloc_overrides(mut st: JeiRuntimeState, mloc_raw: [u8], locale
     }
 }
 
-priv fn jhk_scan_datav2_only(mut st: JeiRuntimeState) needs { marrow.DataV2 } {
+priv fn jhk_scan_datav2_only(mut st: JeiRuntimeState) needs { marrow.Data } {
     let seen: Map<u64, bool> = Map.new<u64, bool>()
     let ei: u64 = 0u64
     while ei < st.catalog.entries.len() {
@@ -3291,7 +3291,7 @@ priv fn jhk_populate_from_v2(
     is_reload: bool,
     had_explicit_mcnt: bool,
     prev_had_live_source: bool,
-) -> JhkPopulateMeta needs { marrow.Core, marrow.Assets, marrow.DataV2, marrow.Save } {
+) -> JhkPopulateMeta needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } {
     let meta: JhkPopulateMeta = JhkPopulateMeta {
         had_explicit_mcnt: false
         had_live_source: false
@@ -4224,7 +4224,7 @@ priv fn jhk_dispatch_cfg_keybinds(
     search_visible: bool,
     hovered: u64,
     now_ms: u64,
-) -> bool needs { marrow.Core, marrow.UiV2, marrow.WorldRead, marrow.Save } {
+) -> bool needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Save } {
     let profile_changed: bool = false
     let gui_active: bool = scr_open || box_val.always_show || box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
     let i: u64 = 0u64
@@ -4257,7 +4257,7 @@ priv fn jhk_dispatch_cfg_keybinds(
                             box_val.state.pending_blur_search = false
                             box_val.search_focus_from_key = true
                             box_val.sdk_search_owned = false
-                            marrow.UiV2.set_focus(jhk_search_widget_focus_id())
+                            marrow.Ui.set_focus(jhk_search_widget_focus_id())
                         }
                     } else if i == JHK_KB_SHOW_RECIPES {
                         if gui_active && hovered != 0u64 && jei_open_recipes_for(mut box_val.state, hovered) {
@@ -4413,7 +4413,7 @@ priv fn jhk_dispatch_cfg_keybinds(
                             ""
                         }
                         if line.len() > 0u64 {
-                            if marrow.Core.send_chat(line) {
+                            if marrow.Ui.send_chat(line) {
                                 box_val.last_chat_share = line.clone()
                                 marrow.Save.cfg_set(JEI_CFG_LAST_CHAT_SHARE, line)
                                 marrow.Core.log(marrow.LogLevel.Info, "jei: share ${line}")
@@ -4445,7 +4445,7 @@ priv fn jhk_dispatch_cfg_keybinds(
                         }
                         let clean: str = copy_recipe_id(raw_id)
                         if clean.len() > 0u64 {
-                            if marrow.Core.set_clipboard(clean) {
+                            if marrow.Ui.set_clipboard(clean) {
                                 box_val.last_clipboard_payload = copy_recipe_id_payload(clean)
                                 let fb: str = copy_recipe_id_feedback(clean)
                                 marrow.Save.cfg_set(JEI_CFG_LAST_CLIPBOARD, clean)
@@ -4560,7 +4560,7 @@ priv fn jhk_parse_id_or_hash(raw: str, is_category: bool) -> u64 {
 
 priv fn jhk_poll_ipc_requests(
     mut box_val: JhkLiveBox,
-) -> (bool, bool) needs { marrow.Core, marrow.Assets, marrow.DataV2, marrow.Save } {
+) -> (bool, bool) needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } {
     let changed: bool = false
     let profile_changed: bool = false
 
@@ -4618,7 +4618,7 @@ priv fn jhk_resolve_host_screen_open(
     in_world: bool,
     hud_hidden: bool,
     raw_screen_open: bool,
-) -> bool needs { marrow.Core, marrow.UiV2 } {
+) -> bool needs { marrow.Core, marrow.Ui } {
     if !in_world || hud_hidden {
         return false
     }
@@ -4633,9 +4633,9 @@ priv fn jhk_resolve_host_screen_open(
     )
 }
 
-priv fn jhk_sync_active_screen_id(mut box_val: JhkLiveBox) -> bool needs { marrow.Core } {
-    let live_sid: u32 = marrow.Core.gui_screen_id()
-    let live_open: bool = marrow.Core.gui_screen_open() || live_sid != 0u32
+priv fn jhk_sync_active_screen_id(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Ui } {
+    let live_sid: u32 = marrow.Ui.gui_screen_id()
+    let live_open: bool = marrow.Ui.gui_screen_open() || live_sid != 0u32
     if live_open {
         if box_val.state.active_screen_id != live_sid || box_val.snap.active_screen_id != live_sid {
             box_val.state.active_screen_id = live_sid
@@ -4665,7 +4665,7 @@ priv fn jhk_close_modals_on_screen_change(
     host_screen_open: bool,
     live_sid: u32,
     vanilla_kind: u8,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     let cur_excl: marrow.Rect = if host_screen_open && live_sid == 0u32 {
         jhk_find_external_center_exclusion(
             box_val.last_ov_rect,
@@ -4725,20 +4725,20 @@ priv fn jhk_close_modals_on_screen_change(
 priv fn jhk_close_host_if_no_vanilla_screen(
     host_screen_open: bool,
     other_modal_open: bool,
-) needs { marrow.WorldWrite } {
+) needs { marrow.Ui } {
     if !host_screen_open && !other_modal_open {
-        let _: bool = marrow.WorldWrite.close_screen()
+        let _: bool = marrow.Ui.close_local_screen()
     }
 }
 
-/// Drops the active cross-mod `marrow.UiV2.drag_payload()` onto ghost filter slot `slot_id`
+/// Drops the active cross-mod `marrow.Ui.drag_payload()` onto ghost filter slot `slot_id`
 /// when its kind matches `accept_kind` (`marrow.DRAG_KIND_*`), sending `net.GhostSetC2s` on
 /// `GHOST_SET_CHANNEL` (`"marrow:ghost_set"`) and clearing the drag payload on success.
 pub fn jei_hooks_try_ghost_drop(
     slot_id: u16,
     accept_kind: u8,
-) -> bool needs { marrow.Core, marrow.UiV2, marrow.Net, marrow.Save } {
-    let dp: marrow.DragPayload = marrow.UiV2.drag_payload()
+) -> bool needs { marrow.Core, marrow.Ui, marrow.Net, marrow.Save } {
+    let dp: marrow.DragPayload = marrow.Ui.drag_payload()
     if marrow.drag_payload_is_empty(dp) || dp.key == 0u64 {
         return false
     }
@@ -4746,7 +4746,7 @@ pub fn jei_hooks_try_ghost_drop(
         return false
     }
     let player_id: u64 = 0u64
-    let screen_id: u32 = marrow.Core.gui_screen_id()
+    let screen_id: u32 = marrow.Ui.gui_screen_id()
     let screen_rev: u32 = 0u32
     match jhk_try_claim_existing() {
         .Ready { handle, persisted, slot } => {
@@ -4781,7 +4781,7 @@ pub fn jei_hooks_try_ghost_drop(
     if jei_encode_ghost_set_packet(pkt) is .Ok(raw) {
         let sent: bool = marrow.Net.send_server(marrow.channel_hash(GHOST_SET_CHANNEL), raw.view_of())
         if sent {
-            marrow.UiV2.set_drag_payload(marrow.drag_payload_none())
+            marrow.Ui.set_drag_payload(marrow.drag_payload_none())
         }
         sent
     } else {
@@ -4811,11 +4811,11 @@ priv fn jhk_read_auth() -> JeiNetAuth needs { marrow.Save } {
     }
 }
 
-priv fn jhk_read_camera() -> (i32, marrow.Vec3d) needs { marrow.Core, marrow.Save } {
+priv fn jhk_read_camera() -> (i32, marrow.Vec3d) needs { marrow.Core, marrow.Gpu, marrow.Save } {
     let buf: [u8; 28] = [0u8; 28]
     let got: i64 = marrow.Save.load_blob(JEI_SAVE_KEY_CAMERA, mut buf)
     if got != JEI_CAMERA_BLOB_BYTES.to_i64() {
-        let cam: marrow.CameraPose = marrow.Core.camera_pose()
+        let cam: marrow.CameraPose = marrow.Gpu.camera_pose()
         let cx: f64 = if std.f64.is_finite(cam.x) { cam.x } else { 0.0f64 }
         let cy: f64 = if std.f64.is_finite(cam.y) { cam.y } else { 0.0f64 }
         let cz: f64 = if std.f64.is_finite(cam.z) { cam.z } else { 0.0f64 }
@@ -4836,7 +4836,7 @@ priv fn jhk_submit_lines_v2(
     count: u64,
     cam: marrow.Vec3d,
     mut segs: Vec<marrow.BeamSegment>,
-) needs { marrow.GpuV2 } {
+) needs { marrow.Gpu } {
     segs.clear()
     let i: u64 = 0u64
     while i < count {
@@ -4863,19 +4863,19 @@ priv fn jhk_submit_lines_v2(
         i += 1u64
     }
     if segs.len() > 0u64 {
-        marrow.GpuV2.line_draw(segs.view_of(), false)
+        marrow.Gpu.line_draw(segs.view_of(), false)
     }
 }
 
 /// Submits `F7` mob-spawn light-level `X` markers and `F9` chunk-boundary grid lines via
-/// `marrow.WorldRead` and `marrow.GpuV2.line_draw`. Returns the total line segments submitted
+/// `marrow.WorldRead` and `marrow.Gpu.line_draw`. Returns the total line segments submitted
 /// (`0` with zero GPU or world calls when both overlays are off).
 pub fn jei_hooks_world_render_instanced(
     spawn_overlay: bool,
     chunk_overlay: ChunkOverlayMode,
     dim: i32,
     cam: marrow.Vec3d,
-) -> u32 needs { marrow.Core, marrow.WorldRead, marrow.GpuV2 } {
+) -> u32 needs { marrow.Core, marrow.WorldRead, marrow.Gpu } {
     if !spawn_overlay && chunk_overlay == ChunkOverlayMode.Off {
         return 0u32
     }
@@ -5014,7 +5014,7 @@ priv fn jhk_record_lookup_history(mut box_val: JhkLiveBox, key: u64) {
 /// tags, localization, and `MRC2` recipe graph (128-byte signed or 64-byte compact)
 /// from `marrow.Assets` or staged `marrow.Save` caches, and anchors the resident
 /// `std.hot` box (`jei.__live_state_handle`).
-pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.DataV2, marrow.Save } {
+pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } {
     let now_ms: u64 = marrow.Core.wall_time_ns() / 1_000_000u64
     let _tick: u64 = marrow.Core.tick()
     marrow.Core.log(marrow.LogLevel.Info, "jei: SDK v2 init")
@@ -5064,7 +5064,7 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.DataV2, marrow.Save 
     jhk_log_catalog_icon_gaps(st)
     snap.loaded_catalog_count = JeiCatalog.len(st.catalog)
     let local_recipes: u32 = st.recipes.recipes.len().to_u32()
-    let host_recipes: u32 = marrow.DataV2.recipe_count()
+    let host_recipes: u32 = marrow.Data.recipe_count()
     snap.loaded_recipe_count = if local_recipes > 0u32 {
         local_recipes
     } else {
@@ -5222,7 +5222,7 @@ priv fn jhk_cleanup_post_key_focus_and_hover(
     host_screen_open: bool,
     in_world: bool,
     hud_hidden: bool,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     let post_modal: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
     let search_still_visible: bool = jhk_is_search_visible(
         box_val.state.state.visible,
@@ -5236,7 +5236,7 @@ priv fn jhk_cleanup_post_key_focus_and_hover(
     if !search_still_visible || box_val.state.key_focus != KeyFocus.TextInput {
         let dismissed: bool = jhk_dismiss_search_focus(mut box_val)
         if !dismissed && prev_focus == KeyFocus.TextInput && box_val.state.key_focus != KeyFocus.TextInput {
-            marrow.UiV2.set_focus(0u64)
+            marrow.Ui.set_focus(0u64)
         }
     }
     let post_interactive: bool = jhk_is_surface_interactive(
@@ -5441,7 +5441,7 @@ priv fn jhk_point_in_jei_surface(
     host_screen_open: bool,
     always_show: bool,
     vanilla_kind: u8,
-) -> bool needs { marrow.UiV2 } {
+) -> bool needs { marrow.Ui } {
     if !std.f32.is_finite(mx) || !std.f32.is_finite(my) || !(vw > 0.0f32) || !(vh > 0.0f32) {
         return false
     }
@@ -5532,7 +5532,7 @@ priv fn jhk_point_in_jei_surface(
 priv fn jhk_flush_pending_close_host_screen(
     mut box_val: JhkLiveBox,
     host_screen_open: bool,
-) needs { marrow.WorldWrite } {
+) needs { marrow.Ui } {
     if box_val.pending_close_host_screen {
         box_val.pending_close_host_screen = false
         let any_open: bool = box_val.config_screen.open
@@ -5555,7 +5555,7 @@ priv fn jhk_try_dismiss_search_on_escape(
     now_ms: u64,
     persisted: bool,
     prev_focus: KeyFocus,
-) -> (bool, bool) needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Save } {
+) -> (bool, bool) needs { marrow.Core, marrow.Ui, marrow.Input, marrow.Save } {
     let prev_mask: u16 = box_val.prev_keys_mask
     let was_esc_down: bool = (prev_mask & JEI_KEY_BIT_ESCAPE) != 0u16
     let search_focused: bool = jhk_is_search_focused(box_val)
@@ -5608,7 +5608,7 @@ priv fn jhk_try_dismiss_search_on_escape(
         } else if search_visible && search_focused {
             consumed = jhk_dismiss_search_focus(mut box_val)
             box_val.state.pending_blur_search = true
-            marrow.UiV2.set_focus(0u64)
+            marrow.Ui.set_focus(0u64)
         } else if allow_close_modal && box_val.config_screen.open {
             ConfigScreenState.close_screen(mut box_val.config_screen)
             need_close_host = !host_screen_open
@@ -5667,7 +5667,7 @@ priv fn jhk_try_dismiss_search_on_escape(
 /// (`KEY_E`, `KEY_R`, `KEY_U`, `KEY_A`, search typing, hotkeys) and mouse/scroll
 /// events inside JEI overlay and modal rectangles over open container screens via
 /// `marrow.Core.cancel_event`.
-pub fn on_input() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.WorldWrite, marrow.Save } {
+pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Save } {
     let esc_down: bool = marrow.Input.key_down(marrow.KEY_ESCAPE)
     let esc_just: bool = marrow.Input.key_just_pressed(marrow.KEY_ESCAPE)
     let claim: JhkLiveClaim = if esc_down || esc_just {
@@ -5738,7 +5738,7 @@ pub fn on_input() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.WorldWr
                 if jhk_close_modals_on_screen_change(
                     mut box_val,
                     host_screen_open,
-                    marrow.Core.gui_screen_id(),
+                    marrow.Ui.gui_screen_id(),
                     in_vkind,
                 ) {
                     jhk_capture_snapshot(box_val.state, mut box_val.snap)
@@ -5802,7 +5802,7 @@ pub fn on_input() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.WorldWr
                     } else if search_visible && jhk_is_search_focused(box_val) {
                         consumed = jhk_dismiss_search_focus(mut box_val)
                         box_val.state.pending_blur_search = true
-                        marrow.UiV2.set_focus(0u64)
+                        marrow.Ui.set_focus(0u64)
                     } else if box_val.config_screen.open {
                         ConfigScreenState.close_screen(mut box_val.config_screen)
                         box_val.pending_close_host_screen = false
@@ -5932,7 +5932,7 @@ pub fn on_input() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.WorldWr
                 box_val.last_bm_rect,
                 box_val.last_modal_rect,
             )
-            let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+            let (vw, vh): (f32, f32) = marrow.Ui.viewport()
             let (mx, my): (f32, f32) = marrow.Input.mouse_pos()
             let pointer_in_jei: bool = jhk_point_in_jei_surface(
                 box_val, mx, my, vw, vh, any_modal, host_screen_open, always_show, vanilla_kind,
@@ -6014,7 +6014,7 @@ pub fn on_input() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.WorldWr
 /// `std.hot` box in O(1) RAM without per-tick `MTLV` re-encode or snapshot blob writes.
 /// `KEY_ESCAPE` shares `esc_tap_latched` / `prev_keys_mask` with `on_input` so real GLFW presses
 /// and synthetic agent taps blur focused search first and then close the top JEI modal without duplication.
-pub fn on_client_tick() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Assets, marrow.DataV2, marrow.Net, marrow.WorldRead, marrow.Save } {
+pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.Save } {
     let now_ms: u64 = marrow.Core.wall_time_ns() / 1_000_000u64
     let _dt: f32 = marrow.Core.dt()
     let mods: u8 = marrow.Input.mods_mask()
@@ -6046,7 +6046,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.A
                 jhk_close_modals_on_screen_change(
                     mut box_val,
                     host_screen_open,
-                    marrow.Core.gui_screen_id(),
+                    marrow.Ui.gui_screen_id(),
                     tick_vkind,
                 )
             } else {
@@ -6465,10 +6465,10 @@ priv fn jhk_collect_external_exclusions(
     self_bm: marrow.Rect,
     self_modal: marrow.Rect,
     self_cfg: marrow.Rect,
-) -> layout.ExclusionSet needs { marrow.UiV2 } {
+) -> layout.ExclusionSet needs { marrow.Ui } {
     let z: marrow.Rect = jhk_empty_rect()
     let ex_raw: [marrow.Rect; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
-    let ex_n: u32 = marrow.UiV2.exclusions(mut ex_raw)
+    let ex_n: u32 = marrow.Ui.exclusions(mut ex_raw)
     let excl: layout.ExclusionSet = layout.ExclusionSet.new()
     let ei: u64 = 0u64
     while ei < ex_n.to_u64() && ei < 16u64 {
@@ -6485,7 +6485,7 @@ priv fn jhk_collect_external_exclusions(
     excl
 }
 
-priv fn jhk_collect_exclusions() -> layout.ExclusionSet needs { marrow.UiV2 } {
+priv fn jhk_collect_exclusions() -> layout.ExclusionSet needs { marrow.Ui } {
     let z: marrow.Rect = jhk_empty_rect()
     jhk_collect_external_exclusions(z, z, z, z)
 }
@@ -7313,7 +7313,7 @@ priv fn jhk_apply_sdk_action(
     host_screen_open: bool,
     search_refocus_clicked: bool,
     cheat_cfg_active: bool,
-) -> (bool, bool) needs { marrow.UiV2, marrow.WorldRead, marrow.Save, marrow.WorldWrite } {
+) -> (bool, bool) needs { marrow.Ui, marrow.WorldRead, marrow.Save } {
     let changed: bool = false
     let profile_changed: bool = false
     match act.kind {
@@ -7694,7 +7694,7 @@ priv fn jhk_render_hud_frame(
     mods: u8,
     host_screen_open: bool,
     vanilla_kind: u8,
-) -> (bool, bool) needs { marrow.UiV2, marrow.Input, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) -> (bool, bool) needs { marrow.Ui, marrow.Input, marrow.Net, marrow.WorldRead, marrow.Save } {
     if box_val.state.recipe_modal.visible && !jhk_is_pause_cycling_held(box_val.config, mods) {
         let _: bool = jei_advance_tag_cycle(mut box_val.state, box_val.state.last_now_ms)
     }
@@ -7919,14 +7919,14 @@ priv fn jhk_render_hud_frame(
             }
             let hy: f32 = jsdk_max_f32(JHK_PANEL_MARGIN, hist_bot - hh - (if bm_visible { 24.0f32 } else { 0.0f32 }))
             box_val.last_hist_rect = marrow.rect(hx, hy, hw, hh)
-            marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+            marrow.Ui.push_layer(marrow.UiLayer.Popover)
             hist_act = render_lookup_history_sdk(
                 th,
                 mut box_val.lookup_history,
                 marrow.rect(hx, hy, hw, hh),
                 box_val.config.bg_style == .Background,
             )
-            marrow.UiV2.pop_layer()
+            marrow.Ui.pop_layer()
             has_hist_act = true
         }
     }
@@ -7936,15 +7936,15 @@ priv fn jhk_render_hud_frame(
         let bh: f32 = 16.0f32
         let bx: f32 = std.f32.floor(jsdk_max_f32(0.0f32, (vw - bw) * 0.5f32))
         box_val.last_edit_rect = marrow.rect(bx, 4.0f32, bw, bh)
-        marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+        marrow.Ui.push_layer(marrow.UiLayer.Popover)
         render_edit_mode_banner_sdk(box_val.last_edit_rect)
-        marrow.UiV2.pop_layer()
+        marrow.Ui.pop_layer()
     }
 
     let ex_zero: marrow.Rect = jhk_empty_rect()
     let ex_before: [marrow.Rect; 16] = [ex_zero; 16]
-    let ex_before_n: u32 = marrow.UiV2.exclusions(mut ex_before)
-    let drag_before: bool = !marrow.drag_payload_is_empty(marrow.UiV2.drag_payload())
+    let ex_before_n: u32 = marrow.Ui.exclusions(mut ex_before)
+    let drag_before: bool = !marrow.drag_payload_is_empty(marrow.Ui.drag_payload())
     let pending_blur: bool = box_val.state.pending_blur_search
     let search_disabled: bool = box_val.config_screen.open
     let search_refocus_clicked: bool = false
@@ -7954,7 +7954,7 @@ priv fn jhk_render_hud_frame(
         && !pending_blur
         && ov_view.visible
     {
-        marrow.UiV2.set_focus(jhk_search_widget_focus_id())
+        marrow.Ui.set_focus(jhk_search_widget_focus_id())
     }
     let act: JeiGuiSdkAction = jsdk_render_hud_inner(
         th,
@@ -7971,13 +7971,13 @@ priv fn jhk_render_hud_frame(
     if !search_disabled {
         box_val.state.pending_blur_search = pending_blur
     }
-    let drag_after: bool = !marrow.drag_payload_is_empty(marrow.UiV2.drag_payload())
+    let drag_after: bool = !marrow.drag_payload_is_empty(marrow.Ui.drag_payload())
     let prev_lmb: bool = box_val.ghost_drag_prev_lmb
     let lmb_down: bool = (marrow.Input.mouse_buttons() & 1u32) != 0u32
     if !drag_before && drag_after && box_val.bookmark_dragging_index < 0i32 && act.kind != .BookmarkReorder {
         box_val.ghost_drag_owned = true
     } else if box_val.ghost_drag_owned && !lmb_down && !prev_lmb && box_val.bookmark_dragging_index < 0i32 {
-        marrow.UiV2.set_drag_payload(marrow.drag_payload_none())
+        marrow.Ui.set_drag_payload(marrow.drag_payload_none())
         box_val.ghost_drag_owned = false
     } else if !drag_after {
         box_val.ghost_drag_owned = false
@@ -8011,7 +8011,7 @@ priv fn jhk_render_hud_frame(
         } else if box_val.search_focus_from_key && ((lmb_down && !prev_lmb) || act.kind != .None) {
             box_val.search_focus_from_key = false
             if act.kind != .None {
-                marrow.UiV2.set_focus(0u64)
+                marrow.Ui.set_focus(0u64)
             }
         }
         let nf: KeyFocus = if sdk_focused || box_val.search_focus_from_key {
@@ -8042,7 +8042,7 @@ priv fn jhk_render_hud_frame(
 
     let frame_hovered: u64 = if act.hovered_key != 0u64 {
         act.hovered_key
-    } else if marrow.UiV2.hovered_ingredient() is .Some(hiv) {
+    } else if marrow.Ui.hovered_ingredient() is .Some(hiv) {
         let hh: u64 = if hiv.id.len() > 0u64 {
             let parsed: u64 = content.canonical_parse_hash(hiv.id)
             if parsed != 0u64 { parsed } else { hiv.key }
@@ -8115,7 +8115,7 @@ priv fn jhk_render_hud_frame(
     let rec_modal_rect: marrow.Rect = jhk_empty_rect()
     if md_view.visible || box_val.state.dag_modal.visible {
         let ex_after: [marrow.Rect; 16] = [ex_zero; 16]
-        let ex_after_n: u32 = marrow.UiV2.exclusions(mut ex_after)
+        let ex_after_n: u32 = marrow.Ui.exclusions(mut ex_after)
         let cx_m: f32 = vw * 0.5f32
         let cy_m: f32 = vh * 0.5f32
         let ai: u64 = ex_before_n.to_u64()
@@ -8226,7 +8226,7 @@ priv fn jhk_render_hud_frame(
     (changed, profile_changed)
 }
 
-priv fn jhk_clear_hovered_key() needs { marrow.UiV2, marrow.Save } {
+priv fn jhk_clear_hovered_key() needs { marrow.Ui, marrow.Save } {
     match jhk_try_claim_existing() {
         .Ready { handle, persisted, slot } => {
             let box_val: JhkLiveBox = move slot
@@ -8254,7 +8254,7 @@ priv fn jhk_clear_hovered_key() needs { marrow.UiV2, marrow.Save } {
                             cleared.search_focused = false
                             let _: bool = jhk_save_live_snapshot_blob(cleared)
                             if had_focus {
-                                marrow.UiV2.set_focus(0u64)
+                                marrow.Ui.set_focus(0u64)
                             }
                         }
                     }
@@ -8271,11 +8271,11 @@ priv fn jhk_clear_hovered_key() needs { marrow.UiV2, marrow.Save } {
 /// banner, and in-game `render_config_screen_sdk` against the resident `std.hot` box.
 /// Strictly gated on an active world session (`jhk_is_world_active`) so it never leaks
 /// onto `TitleScreen` or `BackupConfirmScreen`, and further gated on
-/// `marrow.Core.gui_screen_open()` or `snap.screen_open` (unless `jei.always_show = "1"`,
+/// `marrow.Ui.gui_screen_open()` or `snap.screen_open` (unless `jei.always_show = "1"`,
 /// `config_screen.open`, or `recipe_modal.visible`) so it never covers the bare 3D world HUD.
 /// Clears any cached hovered item and returns immediately with zero draws when `hud.hidden`
 /// (`F1`) is truthy (`"1"`, `"true"`, `"on"`, or `"yes"`, trimmed and ASCII case-insensitive).
-pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Assets, marrow.DataV2, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.Save } {
     if jhk_is_hud_suppressed() {
         jhk_clear_hovered_key()
         return
@@ -8327,7 +8327,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Assets
                 }
                 return
             }
-            let (vw, vh): (f32, f32) = marrow.UiV2.viewport()
+            let (vw, vh): (f32, f32) = marrow.Ui.viewport()
             if !(vw > 0.0f32) || !(vh > 0.0f32) {
                 return
             }
@@ -8347,7 +8347,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Assets
             if jhk_close_modals_on_screen_change(
                 mut box_val,
                 host_screen_open,
-                marrow.Core.gui_screen_id(),
+                marrow.Ui.gui_screen_id(),
                 vanilla_kind,
             ) {
                 any_modal = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
@@ -8854,7 +8854,7 @@ priv fn jhk_drain_net_s2c(
 /// `marrow.Save` (dropping tampered blobs without touching existing caches), marks
 /// resident assets stale for lazy reload on the next HUD or lookup, and updates counters
 /// directly in the resident `std.hot` box.
-pub fn on_net_s2c() needs { marrow.Core, marrow.Net, marrow.Save } {
+pub fn on_net_s2c() needs { marrow.Core, marrow.Ui, marrow.Net, marrow.Save } {
     let _tick: u64 = marrow.Core.tick()
     let now_ms: u64 = marrow.Core.wall_time_ns() / 1_000_000u64
     match jhk_acquire_live_box() {
@@ -9033,9 +9033,9 @@ pub fn on_world_save() needs { marrow.Core, marrow.Save } {
 /// Canonical 0-argument hook entrypoint for `HOOK_WORLD_RENDER_INSTANCED`.
 /// Emits `F7` mob-spawn light-level `X` markers and `F9` chunk-boundary grid lines via
 /// `jei_hooks_world_render_instanced` reading overlay flags directly from the resident
-/// `std.hot` box and live `marrow.Core.camera_pose()` (overridden by `JEI_SAVE_KEY_CAMERA` when staged).
-/// Performs zero `WorldRead` or `GpuV2` calls when both overlays are off.
-pub fn on_world_render_instanced() needs { marrow.Core, marrow.WorldRead, marrow.GpuV2, marrow.Save } {
+/// `std.hot` box and live `marrow.Gpu.camera_pose()` (overridden by `JEI_SAVE_KEY_CAMERA` when staged).
+/// Performs zero `WorldRead` or `Gpu` calls when both overlays are off.
+pub fn on_world_render_instanced() needs { marrow.Core, marrow.WorldRead, marrow.Gpu, marrow.Save } {
     match jhk_acquire_live_box() {
         .Busy => {}
         .Missing => {}

@@ -1,6 +1,6 @@
 namespace jei
 
-// Edit/Hide mode helper, `marrow.UiV2` slot tint overlays, and Subsets dropdown
+// Edit/Hide mode helper, `marrow.Ui` slot tint overlays, and Subsets dropdown
 // data model, filter, and native Minecraft popover renderer (JEI-P2-1).
 //
 // Builds directly on `SubsetStore` (`groups_search.blood`) and canonical colors
@@ -219,7 +219,7 @@ pub fn render_edit_mode_slot_tint_sdk(
     slot_rect: marrow.Rect,
     status: EditHideStatus,
     vis: EditVisibility,
-) needs { marrow.UiV2 } {
+) needs { marrow.Ui } {
     if (!vis.edit_mode && !vis.show_hidden) || status == .Visible {
         return
     }
@@ -228,7 +228,7 @@ pub fn render_edit_mode_slot_tint_sdk(
 }
 
 /// Draws a compact, sharp-cornered `"Edit Mode"` indicator plate at `r`.
-pub fn render_edit_mode_banner_sdk(r: marrow.Rect) needs { marrow.UiV2 } {
+pub fn render_edit_mode_banner_sdk(r: marrow.Rect) needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     if !jcs_rect_finite(sr) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
         return
@@ -236,7 +236,7 @@ pub fn render_edit_mode_banner_sdk(r: marrow.Rect) needs { marrow.UiV2 } {
     jcs_fill_rect(sr, JEM_BANNER_BG_RGBA)
     jcs_frame_1px(sr, JEM_BANNER_BORDER_RGBA)
     let lbl: str = "Edit Mode"
-    let tw: f32 = marrow.UiV2.measure_text(lbl, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
+    let tw: f32 = marrow.Ui.measure_text(lbl, 0u8, 1.0f32, marrow.GLYPH_FLAG_SHADOW)
     let tx: f32 = sr.x + jcs_max_f32((sr.w - tw) * 0.5f32, 2.0f32)
     let ty: f32 = sr.y + (sr.h - 9.0f32) * 0.5f32
     jcs_draw_text(lbl, tx, ty, JEM_COLOR_WHITE, true)
@@ -449,14 +449,14 @@ pub fn SubsetDropdownAction.none() -> SubsetDropdownAction {
 }
 
 /// Renders the `"Subsets"` button at `anchor_btn` and, when open, its scrollable recessed
-/// dropdown popover on `UiLayer.Popover` using `kit_vanilla.*_sdk` and `marrow.UiV2`.
+/// dropdown popover on `UiLayer.Popover` using `kit_vanilla.*_sdk` and `marrow.Ui`.
 pub fn render_subset_dropdown_sdk(
     th: kit_vanilla.VanillaTheme,
     mut st: SubsetDropdownState,
     mut store: SubsetStore,
     anchor_btn: marrow.Rect,
     max_popup_h: f32,
-) -> SubsetDropdownAction needs { marrow.UiV2 } {
+) -> SubsetDropdownAction needs { marrow.Ui } {
     let act: SubsetDropdownAction = SubsetDropdownAction.none()
     let ar: marrow.Rect = kit_vanilla.snap_rect(anchor_btn)
     if !jcs_rect_finite(ar) || !(ar.w > 0.0f32) || !(ar.h > 0.0f32) {
@@ -483,12 +483,12 @@ pub fn render_subset_dropdown_sdk(
     let pop_h: f32 = kit_vanilla.snap_px(jcs_min_f32(safe_max_h, chrome_h + ideal_rows_h))
     let pop_r: marrow.Rect = marrow.rect(ar.x, ar.y + ar.h + 1.0f32, pop_w, pop_h)
 
-    marrow.UiV2.push_layer(marrow.UiLayer.Popover)
+    marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let panel_spr: u32 = if jcs_is_dark(th) { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }
-    marrow.UiV2.nine_slice(panel_spr, pop_r, 1.0f32, false, JEM_COLOR_WHITE)
-    let p_inter: marrow.Interaction = marrow.UiV2.sense("jei.edit.subsets.panel", marrow.UiRole.Popover, "Subsets", pop_r)
+    marrow.Ui.nine_slice(panel_spr, pop_r, 1.0f32, false, JEM_COLOR_WHITE)
+    let p_inter: marrow.Interaction = marrow.Ui.sense("jei.edit.subsets.panel", marrow.UiRole.Popover, "Subsets", pop_r)
     if p_inter.hovered {
-        marrow.UiV2.capture_mouse()
+        marrow.Ui.capture_mouse()
     }
 
     // Filter text box.
@@ -496,8 +496,8 @@ pub fn render_subset_dropdown_sdk(
     let inner_w: f32 = jcs_max_f32(pop_r.w - JEM_PAD * 2.0f32, 0.0f32)
     let filter_r: marrow.Rect = marrow.rect(inner_x, pop_r.y + JEM_PAD, inner_w, JEM_FILTER_H)
     let well_spr: u32 = if jcs_is_dark(th) { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
-    marrow.UiV2.nine_slice(well_spr, filter_r, 1.0f32, false, JEM_COLOR_WHITE)
-    let fres: marrow.InputResult = marrow.UiV2.text_edit(
+    marrow.Ui.nine_slice(well_spr, filter_r, 1.0f32, false, JEM_COLOR_WHITE)
+    let fres: marrow.InputResult = marrow.Ui.text_edit(
         "jei.edit.subsets.filter",
         st.filter_text,
         "Filter...",
@@ -549,7 +549,7 @@ pub fn render_subset_dropdown_sdk(
         SUBSET_DROPDOWN_ROW_H,
     )
 
-    marrow.UiV2.push_clip(clip_r)
+    marrow.Ui.push_clip(clip_r)
     let i: u64 = 0u64
     while i < rows_now.len() {
         let entry_idx: u64 = rows_now[i].to_u64()
@@ -579,7 +579,7 @@ pub fn render_subset_dropdown_sdk(
         }
         i += 1u64
     }
-    marrow.UiV2.pop_clip()
-    marrow.UiV2.pop_layer()
+    marrow.Ui.pop_clip()
+    marrow.Ui.pop_layer()
     act
 }

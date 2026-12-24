@@ -22,7 +22,7 @@ priv fn jlp_t_tap_key(
     sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     code: u32,
     mods: u8,
-) needs { marrow.Core, marrow.UiV2, marrow.Input, marrow.Assets, marrow.DataV2, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) needs { marrow.Core, marrow.Ui, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     jlp_t_set_mods(sim, mods)
     marrow.sim_set_key(sim, code, true)
     if code == marrow.KEY_ESCAPE {
@@ -185,7 +185,7 @@ priv fn jlp_t_boot_sim() -> std.sync.Shared<std.sync.Mutex<marrow.SimState>> {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jlp_t_build_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
     let vcat_hex: str = jlp_t_build_vcat_hex()
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         let mtag: Vec<u8> = jvl_t_build_mtag()
@@ -212,7 +212,7 @@ test "jlp_t_dag_tree_bom_calculator_and_bookmark_subtotals_live" {
     let k_obs: u64 = content.CanonicalKey.item("minecraft", "obsidian").id_hash
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // Pressing T on an item with no producer recipe stays closed.
         jhk_inspect_set_hovered_key(k_dust)
         jlp_t_tap_key(sim, marrow.KEY_T, 0u8)
@@ -302,7 +302,7 @@ test "jlp_t_keybinds_search_focus_history_nav_capture_and_clipboard" {
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")
     let h_craft: u64 = recipe_type_hash("minecraft:crafting")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // 1. Ctrl+F focuses search without an SDK click and survives on_hud_2d.
         jlp_t_tap_key(sim, marrow.KEY_F, marrow.MOD_CTRL)
         assert jei_load_live_snapshot().search_focused
@@ -489,7 +489,7 @@ test "jlp_t_cheat_jut2_cursor_inventory_hotbar_and_trash_cursor" {
     let k_dia: u64 = content.CanonicalKey.item("minecraft", "diamond").id_hash
     let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
         assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
 
@@ -676,7 +676,7 @@ test "jlp_t_stale_hover_never_writes_hotbar_when_hidden_or_unhovered" {
     let k_dia: u64 = content.CanonicalKey.item("minecraft", "diamond").id_hash
     let k_stone: u64 = content.CanonicalKey.item("minecraft", "stone").id_hash
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
         assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
@@ -754,7 +754,7 @@ test "jlp_t_dag_bom_and_bookmark_calculators_reflect_live_stock" {
     let k_obs: u64 = content.CanonicalKey.item("minecraft", "obsidian").id_hash
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // Place 1 obsidian in player 7 slot 0 using the full 64-bit canonical hash.
         assert marrow.WorldWrite.set_player_slot(7u32, 0u16, marrow.StackHandle {
             key: resource.key_from_bits(k_obs)
@@ -857,7 +857,7 @@ test "jlp_t_bookmarks_groups_config_persistence_and_color_search" {
     let k_iron: u64 = content.CanonicalKey.item("minecraft", "iron_ingot").id_hash
     let k_ds: u64 = content.CanonicalKey.item("enderio", "dark_steel_ingot").id_hash
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // 1. ^color search inference (plus token boundary: light_blue vs blue) alongside @/#/%/&.
         assert jhk_inspect_search_count("^red") == 1u32
         assert jhk_inspect_search_count("^light_blue") == 1u32
@@ -943,7 +943,7 @@ test "jlp_t_item_view_preserves_raw_xxh64_high_nibble_keys" {
     let k_hi_c: u64 = 0xC0FF_EE00_1122_3344u64
     let k_hi_a: u64 = 0xA5A5_5A5A_1234_5678u64
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // 1. DAG modal Tree + BOM slots preserve raw 64-bit keys verbatim.
         let dv: JeiDagView = JeiDagView.new()
         let nodes: Vec<DagPos> = Vec.new<DagPos>()
@@ -1004,7 +1004,7 @@ test "jlp_t_held_hotbar_key_across_reopen_does_not_overwrite_slot" {
     let k_dia: u64 = content.CanonicalKey.item("minecraft", "diamond").id_hash
     let k_stone: u64 = content.CanonicalKey.item("minecraft", "stone").id_hash
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
         jhk_inspect_set_keybind(16u64, marrow.KEY_M, 0u8)
         jlp_t_tap_key(sim, marrow.KEY_M, 0u8)
@@ -1091,7 +1091,7 @@ test "jlp_t_stock_uses_event_player_id_and_never_reads_other_player" {
     let k_obs: u64 = content.CanonicalKey.item("minecraft", "obsidian").id_hash
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         let mtag: Vec<u8> = jvl_t_build_mtag()
@@ -1180,7 +1180,7 @@ test "jlp_t_inventory_give_preserves_fluid_and_chemical_kind" {
     let k_acid: u64 = content.canonical_item_hash("mekanism", "sulfuric_acid")
     let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         jhk_inspect_set_keybind(16u64, marrow.KEY_M, 0u8)
         jlp_t_tap_key(sim, marrow.KEY_M, 0u8)
         jhk_inspect_set_give_mode(.Inventory, false)
@@ -1308,7 +1308,7 @@ test "jlp_t_dag_energy_zero_when_expensive_ingredient_is_stocked" {
     let k_osm: u64 = content.canonical_item_hash("mekanism", "osmium_ingot")
     let k_planks: u64 = content.canonical_item_hash("minecraft", "oak_planks")
     let k_ds: u64 = content.canonical_item_hash("enderio", "dark_steel_ingot")
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert jhk_inspect_open_dag_recipe(608u32, k_ds)
         jvl_t_clear_frame_all(sim)
         on_hud_2d()
@@ -1351,7 +1351,7 @@ test "jlp_t_stock_resolves_local_player_beyond_64_entry_list" {
     let k_obs: u64 = content.CanonicalKey.item("minecraft", "obsidian").id_hash
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         let probe: [u32; 64] = [0u32; 64]
         assert marrow.WorldRead.player_list(mut probe) == 64u32
         assert jhk_resolve_local_player_id(local_id.to_u64()) == .Some(local_id)
@@ -1442,27 +1442,27 @@ test "jlp_t_stock_resolves_local_player_beyond_64_entry_list" {
 priv layer JlpDenyClipboardCore(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
 ): marrow.Core {
-    fn tick() -> u64 { provide { marrow.SimHostV2(s) } { marrow.Core.tick() } }
-    fn dt() -> f32 { provide { marrow.SimHostV2(s) } { marrow.Core.dt() } }
-    fn wall_time_ns() -> u64 { provide { marrow.SimHostV2(s) } { marrow.Core.wall_time_ns() } }
-    fn mc_code() -> u32 { provide { marrow.SimHostV2(s) } { marrow.Core.mc_code() } }
-    fn host_caps_mask() -> u64 { provide { marrow.SimHostV2(s) } { marrow.Core.host_caps_mask() } }
-    fn log(level: marrow.LogLevel, msg: str) { provide { marrow.SimHostV2(s) } { marrow.Core.log(level, msg) } }
-    fn mod_meta(slot: u32) -> marrow.ModInfo { provide { marrow.SimHostV2(s) } { marrow.Core.mod_meta(slot) } }
-    fn rng_seed() -> u64 { provide { marrow.SimHostV2(s) } { marrow.Core.rng_seed() } }
-    fn cfg_get_str(key: str, default_val: str) -> str { provide { marrow.SimHostV2(s) } { marrow.Core.cfg_get_str(key, default_val) } }
-    fn state_handle_get() -> u64 { provide { marrow.SimHostV2(s) } { marrow.Core.state_handle_get() } }
-    fn state_handle_set(handle: u64) { provide { marrow.SimHostV2(s) } { marrow.Core.state_handle_set(handle) } }
-    fn event_context() -> marrow.EventContext { provide { marrow.SimHostV2(s) } { marrow.Core.event_context() } }
-    fn gui_screen_open() -> bool { provide { marrow.SimHostV2(s) } { marrow.Core.gui_screen_open() } }
-    fn gui_screen_id() -> u32 { provide { marrow.SimHostV2(s) } { marrow.Core.gui_screen_id() } }
-    fn camera_pose() -> marrow.CameraPose { provide { marrow.SimHostV2(s) } { marrow.Core.camera_pose() } }
-    fn command_text() -> str { provide { marrow.SimHostV2(s) } { marrow.Core.command_text() } }
-    fn cancel_event() { provide { marrow.SimHostV2(s) } { marrow.Core.cancel_event() } }
-    fn combat_info() -> marrow.CombatEventInfo { provide { marrow.SimHostV2(s) } { marrow.Core.combat_info() } }
+    fn tick() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.tick() } }
+    fn dt() -> f32 { provide { marrow.SimHost(s) } { marrow.Core.dt() } }
+    fn wall_time_ns() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.wall_time_ns() } }
+    fn mc_code() -> u32 { provide { marrow.SimHost(s) } { marrow.Core.mc_code() } }
+    fn host_caps_mask() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.host_caps_mask() } }
+    fn log(level: marrow.LogLevel, msg: str) { provide { marrow.SimHost(s) } { marrow.Core.log(level, msg) } }
+    fn mod_meta(slot: u32) -> marrow.ModInfo { provide { marrow.SimHost(s) } { marrow.Core.mod_meta(slot) } }
+    fn rng_seed() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.rng_seed() } }
+    fn cfg_get_str(key: str, default_val: str) -> str { provide { marrow.SimHost(s) } { marrow.Core.cfg_get_str(key, default_val) } }
+    fn state_handle_get() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.state_handle_get() } }
+    fn state_handle_set(handle: u64) { provide { marrow.SimHost(s) } { marrow.Core.state_handle_set(handle) } }
+    fn event_context() -> marrow.EventContext { provide { marrow.SimHost(s) } { marrow.Core.event_context() } }
+    fn gui_screen_open() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_open() } }
+    fn gui_screen_id() -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_id() } }
+    fn camera_pose() -> marrow.CameraPose { provide { marrow.SimHost(s) } { marrow.Gpu.camera_pose() } }
+    fn command_text() -> str { provide { marrow.SimHost(s) } { marrow.Core.command_text() } }
+    fn cancel_event() { provide { marrow.SimHost(s) } { marrow.Core.cancel_event() } }
+    fn combat_info() -> marrow.CombatEventInfo { provide { marrow.SimHost(s) } { marrow.Core.combat_info() } }
     fn set_clipboard(_text: str) -> bool { false }
-    fn send_chat(text: str) -> bool { provide { marrow.SimHostV2(s) } { marrow.Core.send_chat(text) } }
-    fn suppress_vanilla_drops() { provide { marrow.SimHostV2(s) } { marrow.Core.suppress_vanilla_drops() } }
+    fn send_chat(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.send_chat(text) } }
+    fn suppress_vanilla_drops() { provide { marrow.SimHost(s) } { marrow.Core.suppress_vanilla_drops() } }
 }
 
 test "jlp_t_escape_input_hook_tap_cancel_and_order" {
@@ -1470,7 +1470,7 @@ test "jlp_t_escape_input_hook_tap_cancel_and_order" {
     defer marrow.sim_close(move sim)
 
     let k_ds: u64 = content.CanonicalKey.item("enderio", "dark_steel_ingot").id_hash
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         // Focus search, open recipe modal, then open DAG recipe tree over it.
         jlp_t_tap_key(sim, marrow.KEY_F, marrow.MOD_CTRL)
         assert jei_load_live_snapshot().search_focused
@@ -1776,7 +1776,7 @@ test "jlp_t_resource_id_search_modes_and_trigram_bypass" {
     // Live hook default is Enabled; switching to Disabled persists across world reload.
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jlp_t_boot_sim()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert jhk_inspect_search_count("oak_planks") >= 1u32
         assert jhk_inspect_search_count("&oak_planks") >= 1u32
         assert jhk_inspect_search_count("Oak Planks") >= 1u32
@@ -1802,7 +1802,7 @@ test "jlp_t_cheat_config_button_keybind_and_click_chord" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jlp_t_boot_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert !jhk_inspect_live_hydration().cheat_mode
         assert !jhk_inspect_hw_counts().edit_mode
 
@@ -1883,7 +1883,7 @@ test "jlp_t_copy_and_share_failure_reporting" {
     defer marrow.sim_close(move sim)
 
     let k_ds: u64 = content.CanonicalKey.item("enderio", "dark_steel_ingot").id_hash
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         jhk_inspect_set_keybind(32u64, marrow.KEY_K, 0u8)
         jhk_inspect_set_keybind(28u64, marrow.KEY_L, 0u8)
         jhk_inspect_set_hovered_key(k_ds)
@@ -1915,7 +1915,7 @@ test "jlp_t_copy_and_share_failure_reporting" {
         marrow.sim_clear_pending_chats(sim)
         let qi: u64 = 0u64
         while qi < marrow.CHAT_MAX_PENDING {
-            assert marrow.Core.send_chat("pad")
+            assert marrow.Ui.send_chat("pad")
             qi += 1u64
         }
         assert marrow.sim_pending_chat_count(sim) == marrow.CHAT_MAX_PENDING
@@ -2060,7 +2060,7 @@ test "jlp_t_cheat_config_rebound_key_click_toggles_once_per_press" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jlp_t_boot_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         jhk_inspect_set_keybind(17u64, marrow.KEY_V, 0u8)
         assert !jhk_inspect_live_hydration().cheat_mode
         assert !jhk_inspect_hw_counts().config_open

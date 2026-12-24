@@ -1735,7 +1735,7 @@ test "the live transfer reply counts each stack once and never consumes a reusab
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
     let _ = marrow.sim_add_player(sim, 7u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         assert marrow.WorldWrite.set_player_slot(7u32, 0u16, marrow.StackHandle { key: hammer, amount: 1i64, aux_val: 0u64 })
         let short: net.JeiTransferResultS2c = jhk_eval_transfer_v2(st, 7u32, jts_t_transfer_v2_packet(1u32, 0u64), true)
         assert short.status == .MissingIngredients && short.missing_mask == 0b10u64 && short.missing_count == 1u8
@@ -1761,7 +1761,7 @@ test "the network hook drops padded transfer packets and ghost packets from out 
         count: 1i32
         meta_id: 0u32
     }) else { assert false; return }
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
         // No auth blob means no reach, so the ghost packet must not count as processed.

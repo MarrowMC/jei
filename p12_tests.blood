@@ -843,7 +843,7 @@ test "jp12_multiscope_mtlv_persistence_and_legacy_tag9_compat" {
     let res: Result<(), save.SaveError> = try { jp12_multiscope_mtlv_inner()?; () }
     assert res is .Ok(_)
 
-    // 4. End-to-end marrow.Save round-trip via SimHostV2 across two distinct scopes.
+    // 4. End-to-end marrow.Save round-trip via SimHost across two distinct scopes.
     let st: JeiRuntimeState = JeiRuntimeState.new()
     st.dark = true
     st.bookmarks_visible = false
@@ -853,7 +853,7 @@ test "jp12_multiscope_mtlv_persistence_and_legacy_tag9_compat" {
     let loaded_ok: bool = false
     let unseen_none: bool = false
     let sim = marrow.sim_new()
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         saved_ok = jei_save_scoped_state_v2(st, cfg_g)
         if jei_load_scoped_state_v2(.GlobalClient, "") is .Some(lg) {
             loaded_ok = lg.scope == .GlobalClient && lg.state.dark && !lg.state.bookmarks_visible

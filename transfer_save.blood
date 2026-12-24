@@ -150,9 +150,9 @@ pub fn decode_recipe_transfer_req(raw: [u8]) -> Option<RecipeTransferReq> {
 }
 
 /// Deprecated: sends a legacy `"JRQ1"` packet on `RECIPE_TRANSFER_REQ_CHANNEL` (zero live callers; use `RECIPE_TRANSFER_CHANNEL` + `net.JeiTransferC2sV2`).
-pub fn send_recipe_transfer_req(req: RecipeTransferReq) -> bool needs { marrow.Host } {
+pub fn send_recipe_transfer_req(req: RecipeTransferReq) -> bool needs { marrow.Net } {
     let raw: [u8; 20] = encode_recipe_transfer_req(req)
-    marrow.Host.send_server(marrow.channel_hash(RECIPE_TRANSFER_REQ_CHANNEL), raw)
+    marrow.Net.send_server(marrow.channel_hash(RECIPE_TRANSFER_REQ_CHANNEL), raw)
 }
 
 /// Outcome status returned by `plan_and_apply_recipe_transfer`.
@@ -1557,9 +1557,9 @@ pub fn UtilityPacket.validate(
 }
 
 /// Encodes `pkt` and sends it on `marrow.channel_hash(UTILITY_CHANNEL)`.
-pub fn UtilityPacket.send(pkt: UtilityPacket) -> bool needs { marrow.Host } {
+pub fn UtilityPacket.send(pkt: UtilityPacket) -> bool needs { marrow.Net } {
     let raw: [u8; 36] = UtilityPacket.encode(pkt)
-    marrow.Host.send_server(marrow.channel_hash(UTILITY_CHANNEL), raw)
+    marrow.Net.send_server(marrow.channel_hash(UTILITY_CHANNEL), raw)
 }
 
 // ---------------------------------------------------------------------------

@@ -560,7 +560,7 @@ test "jia_overlays_nan_camera_history_state_and_ui_bounds" {
     let ci: u64 = 0u64
     while ci < 4u64 {
         let cam: marrow.Vec3d = bad_cams[ci]
-        let emitted: u32 = provide { marrow.SimHostV2(sim) } {
+        let emitted: u32 = provide { marrow.SimHost(sim) } {
             jei_hooks_world_render_instanced(true, ChunkOverlayMode.FullGrid, 0i32, cam)
         }
         assert emitted == 0u32
@@ -622,7 +622,7 @@ test "jia_overlays_nan_camera_history_state_and_ui_bounds" {
     let lay_rows: LookupHistoryLayout = lookup_history_compute_layout(marrow.rect(0.0f32, 0.0f32, 200.0f32, 200.0f32), 0xFFFF_FFFFu32, .Left, true)
     assert lay_rows.bookmarks_btn.w > 0.0f32 && lay_rows.cols == 0u32
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         render_dashed_divider_sdk(std.f32.NAN, 10.0f32, 100.0f32, 0xFFFFFFFFu32)
         render_dashed_divider_sdk(1.0e20f32, 10.0f32, 1.0e10f32, 0xFFFFFFFFu32)
     }

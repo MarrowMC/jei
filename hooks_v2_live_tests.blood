@@ -1,6 +1,6 @@
 namespace jei
 
-// End-to-end `SimHostV2` live vertical-slice tests for `mods/jei` (`W8-JEI-MEGA`):
+// End-to-end `SimHost` live vertical-slice tests for `mods/jei` (`W8-JEI-MEGA`):
 // - Full catalog hydration: `VCAT` v1 (1,400 vanilla items + fluids, including delayed late
 //   arrival and reload after `on_init`), 380 vanilla `MCP1` subtypes, merged `.clot` sections
 //   `10` (`MCNT`), `11` (`MRC2`), `12` (`MMDL` probe), and `13` (`MLOC2`), plus `-1` miss and
@@ -8,10 +8,10 @@ namespace jei
 // - 1,320 vanilla synthetic recipes + compiled `MRC2` recipes across modded categories.
 // - Extended search (`@mod`, `@eio`, `@rs`, `#tag`, `-negation`, `|`, `$tooltip`, `%tab`, `&id`).
 // - Cross-mod IPC (`jei.open_category`, `jei.show_recipes`, `jei.show_uses`) with clear-on-read.
-// - `WorldWrite.close_screen()` on modal/config Escape and `X` when no host vanilla screen is open.
+// - `WorldWrite.close_screen(marrow.LOCAL_PLAYER_ID)` on modal/config Escape and `X` when no host vanilla screen is open.
 // - `[+]` recipe transfer (`net.JeiTransferC2sV2` on `"marrow:recipe_transfer"`), all 4 modes,
 //   and `net.JeiTransferResultS2c` red missing-slot flash on both transfer result channels.
-// - Ghost drag initiation (`UiV2.drag_payload`) and `"marrow:ghost_set"` C2S emission.
+// - Ghost drag initiation (`Ui.drag_payload`) and `"marrow:ghost_set"` C2S emission.
 // - Cheat mode (`Ctrl+Shift+Click` wrench toggle, OP-gated give via `WorldWrite`).
 // - Canonical `ItemView` emission (`key`, `id`, `nbt_hash`, `glint`) and bookmark persistence.
 // - `@budget(max_heap_allocs: 0)` steady-state idle probes when hidden and unchanged.
@@ -345,66 +345,66 @@ priv layer JvlCountingWorldWrite(
     closes: std.sync.Shared<std.sync.Mutex<u32>>,
 ): marrow.WorldWrite {
     fn set_block(dim: i32, x: i32, y: i32, z: i32, state_id: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.set_block(dim, x, y, z, state_id) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.set_block(dim, x, y, z, state_id) }
     }
     fn fill_box(dim: i32, x0: i32, y0: i32, z0: i32, x1: i32, y1: i32, z1: i32, state_id: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.fill_box(dim, x0, y0, z0, x1, y1, z1, state_id) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.fill_box(dim, x0, y0, z0, x1, y1, z1, state_id) }
     }
     fn spawn_entity(def_id: u32, dim: i32, pos: marrow.Vec3d, half_w: f32, height: f32, max_hp: f32) -> ai.EntityId {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.spawn_entity(def_id, dim, pos, half_w, height, max_hp) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.spawn_entity(def_id, dim, pos, half_w, height, max_hp) }
     }
     fn apply_damage(target: ai.EntityId, damage_type: u64, amount: f32, attacker: ai.EntityId) -> marrow.DamageEvent {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.apply_damage(target, damage_type, amount, attacker) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.apply_damage(target, damage_type, amount, attacker) }
     }
     fn play_sound(sound_hash: u64, voice_id: u64, dim: i32, pos: marrow.Vec3d, volume: f32, pitch: f32, flags: u16) {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.play_sound(sound_hash, voice_id, dim, pos, volume, pitch, flags) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.play_sound(sound_hash, voice_id, dim, pos, volume, pitch, flags) }
     }
     fn set_player_slot(player_id: u32, slot: u16, stack: marrow.StackHandle) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.set_player_slot(player_id, slot, stack) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.set_player_slot(player_id, slot, stack) }
     }
     fn set_carried(player_id: u32, stack: marrow.StackHandle) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.set_carried(player_id, stack) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.set_carried(player_id, stack) }
     }
     fn drop_item(dim: i32, pos: marrow.Vec3d, stack: resource.ResourceStack) -> ai.EntityId {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.drop_item(dim, pos, stack) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.drop_item(dim, pos, stack) }
     }
     fn storage_transfer(dim: i32, x: i32, y: i32, z: i32, face: u8, key: resource.ResourceKey, signed_delta: i64, simulate: bool) -> marrow.TransferResult {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.storage_transfer(dim, x, y, z, face, key, signed_delta, simulate) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.storage_transfer(dim, x, y, z, face, key, signed_delta, simulate) }
     }
     fn mark_section_dirty(dim: i32, sx: i32, sy: i32, sz: i32) {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.mark_section_dirty(dim, sx, sy, sz) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.mark_section_dirty(dim, sx, sy, sz) }
     }
     fn open_screen(player_id: u32, screen_id: u16, dim: i32, x: i32, y: i32, z: i32) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.open_screen(player_id, screen_id, dim, x, y, z) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.open_screen(player_id, screen_id, dim, x, y, z) }
     }
     fn port_register(dim: i32, x: i32, y: i32, z: i32, face: u8, domain: u8, access: u8, capacity: i64) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_register(dim, x, y, z, face, domain, access, capacity) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_register(dim, x, y, z, face, domain, access, capacity) }
     }
     fn port_unregister(dim: i32, x: i32, y: i32, z: i32, face: u8, domain: u8) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_unregister(dim, x, y, z, face, domain) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_unregister(dim, x, y, z, face, domain) }
     }
     fn port_insert(dim: i32, x: i32, y: i32, z: i32, face: u8, domain: u8, resource_hash: u64, meta_id: u32, amount: i64, simulate: bool) -> i64 {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_insert(dim, x, y, z, face, domain, resource_hash, meta_id, amount, simulate) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_insert(dim, x, y, z, face, domain, resource_hash, meta_id, amount, simulate) }
     }
     fn port_extract(dim: i32, x: i32, y: i32, z: i32, face: u8, domain: u8, resource_hash: u64, meta_id: u32, max_amount: i64, simulate: bool) -> i64 {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_extract(dim, x, y, z, face, domain, resource_hash, meta_id, max_amount, simulate) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_extract(dim, x, y, z, face, domain, resource_hash, meta_id, max_amount, simulate) }
     }
     fn port_transfer(src_dim: i32, sx: i32, sy: i32, sz: i32, sface: u8, dst_dim: i32, dx: i32, dy: i32, dz: i32, dface: u8, domain: u8, resource_hash: u64, meta_id: u32, max_amount: i64) -> i64 {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_transfer(src_dim, sx, sy, sz, sface, dst_dim, dx, dy, dz, dface, domain, resource_hash, meta_id, max_amount) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_transfer(src_dim, sx, sy, sz, sface, dst_dim, dx, dy, dz, dface, domain, resource_hash, meta_id, max_amount) }
     }
     fn player_effect(player_entity_id: u64, effect_hash: u64, duration_ticks: i32, amplifier: u8, ambient: bool, show_particles: bool) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.player_effect(player_entity_id, effect_hash, duration_ticks, amplifier, ambient, show_particles) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.player_effect(player_entity_id, effect_hash, duration_ticks, amplifier, ambient, show_particles) }
     }
     fn port_sync_state(dim: i32, x: i32, y: i32, z: i32, face: u8, domain: u8, resource_hash: u64, meta_id: u32, amount: i64) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.port_sync_state(dim, x, y, z, face, domain, resource_hash, meta_id, amount) }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.port_sync_state(dim, x, y, z, face, domain, resource_hash, meta_id, amount) }
     }
     fn close_screen() -> bool {
         std.sync.Shared.with_mutex<u32, ()>(closes, |mut c: u32| { c += 1u32 })
-        provide { marrow.SimHostV2(s) } { marrow.WorldWrite.close_screen() }
+        provide { marrow.SimHost(s) } { marrow.WorldWrite.close_screen(marrow.LOCAL_PLAYER_ID) }
     }
 }
 
-priv layer JvlStaleDataV2: marrow.DataV2 {
+priv layer JvlStaleDataV2: marrow.Data {
     fn tag_has(_tag_hash: u64, _key: resource.ResourceKey) -> bool { false }
     fn recipe_count() -> u32 { 0u32 }
     fn find_def_id(_table_idx: u8, _id_hash: u64) -> Option<u32> { .None }
@@ -418,7 +418,7 @@ priv layer JvlStaleDataV2: marrow.DataV2 {
     }
 }
 
-priv layer JvlZeroAllocDataV2(mcnt_len: i64, mrc2_len: i64, mloc_len: i64): marrow.DataV2 {
+priv layer JvlZeroAllocDataV2(mcnt_len: i64, mrc2_len: i64, mloc_len: i64): marrow.Data {
     fn tag_has(_tag_hash: u64, _key: resource.ResourceKey) -> bool { false }
     fn recipe_count() -> u32 { 0u32 }
     fn find_def_id(_table_idx: u8, _id_hash: u64) -> Option<u32> { .None }
@@ -450,10 +450,10 @@ priv fn jvl_t_zero_alloc_steady_idle_probe(
     let hidden_off: bool = jhk_is_hud_idle_hidden(false, false, false, true, true, true)
     let hidden_bare: bool = jhk_is_hud_idle_hidden(true, false, false, false, false, true)
     let shown_modal: bool = !jhk_is_hud_idle_hidden(false, true, false, false, false, true)
-    let clot_same: bool = provide { marrow.DataV2 = JvlZeroAllocDataV2(mcnt_len, mrc2_len, mloc_len) } {
+    let clot_same: bool = provide { marrow.Data = JvlZeroAllocDataV2(mcnt_len, mrc2_len, mloc_len) } {
         !jhk_clot_sections_changed(mcnt_len, mrc2_len, mloc_len)
     }
-    let stale_ignored: bool = provide { marrow.DataV2 = JvlStaleDataV2 } {
+    let stale_ignored: bool = provide { marrow.Data = JvlStaleDataV2 } {
         !jhk_clot_sections_changed(mcnt_len, mrc2_len, mloc_len)
     }
     sig_same && hidden_menu && hidden_off && hidden_bare && shown_modal && clot_same && stale_ignored
@@ -475,7 +475,7 @@ test "jei_v2_live_delayed_hydration_dedup_search_and_reload" {
     let mrc2_len: i64 = mrc2.len().to_i64()
     let mloc_len: i64 = mloc2.len().to_i64()
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
 
         // 1. Cold on_init before VCAT or .clot sections arrive: never 0/0, recipes = 1,320.
@@ -524,8 +524,8 @@ test "jei_v2_live_delayed_hydration_dedup_search_and_reload" {
         on_hud_2d()
         assert jei_hot_box_snapshot().asset_loads == loads_before
 
-        // 3. Stale (-2) DataV2 never wipes the hydrated catalog.
-        provide { marrow.DataV2 = JvlStaleDataV2 } {
+        // 3. Stale (-2) Data never wipes the hydrated catalog.
+        provide { marrow.Data = JvlStaleDataV2 } {
             on_client_tick()
             on_hud_2d()
         }
@@ -621,7 +621,7 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { marrow.WorldWrite = JvlCountingWorldWrite(sim, closes) } {
             reset_jei_live_state()
             marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
@@ -884,7 +884,7 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             })
             assert sub_meta != 0u64
 
-            // 9. Ghost drag from overlay slot -> UiV2.drag_payload -> "marrow:ghost_set".
+            // 9. Ghost drag from overlay slot -> Ui.drag_payload -> "marrow:ghost_set".
             let slot0_rect: marrow.Rect = std.sync.Shared.with_mutex<marrow.SimState, marrow.Rect>(
                 sim,
                 |mut s: marrow.SimState| -> marrow.Rect {
@@ -908,12 +908,12 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             })
             jvl_t_clear_frame(sim)
             on_hud_2d()
-            let dp: marrow.DragPayload = marrow.UiV2.drag_payload()
+            let dp: marrow.DragPayload = marrow.Ui.drag_payload()
             assert dp.kind == marrow.DRAG_KIND_ITEM
             assert dp.key == content.id_hash_full("minecraft:enchanted_book")
             assert dp.meta_hash == sub_meta
             assert jei_hooks_try_ghost_drop(3u16, marrow.DRAG_KIND_ITEM)
-            assert marrow.drag_payload_is_empty(marrow.UiV2.drag_payload())
+            assert marrow.drag_payload_is_empty(marrow.Ui.drag_payload())
             let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
             let ghost_ok: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool {
                 if s.sent.len() != 1u64 || s.sent[0u64].channel != ch_ghost {
@@ -1005,7 +1005,7 @@ test "jei_v2_on_hud_2d_respects_hud_hidden_cfg" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "1")
@@ -1073,10 +1073,10 @@ test "jei_v2_on_hud_2d_respects_hud_hidden_cfg" {
 @budget(max_heap_allocs: 0)
 priv fn jvl_t_budget_hud_2d() needs {
     marrow.Core,
-    marrow.UiV2,
+    marrow.Ui,
     marrow.Input,
     marrow.Assets,
-    marrow.DataV2,
+    marrow.Data,
     marrow.Net,
     marrow.WorldRead,
     marrow.WorldWrite,
@@ -1140,10 +1140,10 @@ priv fn jvl_t_find_right_panel_excl(
 
 priv fn jvl_t_tap_ctrl_o(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs {
     marrow.Core,
-    marrow.UiV2,
+    marrow.Ui,
     marrow.Input,
     marrow.Assets,
-    marrow.DataV2,
+    marrow.Data,
     marrow.Net,
     marrow.WorldRead,
     marrow.WorldWrite,
@@ -1172,7 +1172,7 @@ test "jei_v2_right_panel_exclusion_and_hud_hidden_zero_alloc_contract" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
 
@@ -1352,7 +1352,7 @@ test "jei_v2_transfer_wire_parity_and_screen_rev_sync" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { marrow.WorldWrite = JvlCountingWorldWrite(sim, closes) } {
             reset_jei_live_state()
             marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
@@ -1586,7 +1586,7 @@ test "jvl_t_search_focus_sync_and_concurrent_inject_text_filter" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         on_init()
@@ -1605,7 +1605,7 @@ test "jvl_t_search_focus_sync_and_concurrent_inject_text_filter" {
         defer std.sync.Shared.release_mutex(move uctx)
 
         // 1. Clicking jei.overlay.search without typing updates key_focus and transfers typing
-        //    ownership to UiV2.text_edit so tick + HUD forwarding single-types "oak".
+        //    ownership to Ui.text_edit so tick + HUD forwarding single-types "oak".
         jvl_t_clear_frame_all(sim)
         marrow.sim_click(sim, "jei.overlay.search")
         jvl_t_hud_with_chars(sim, uctx)
@@ -1657,39 +1657,39 @@ test "jvl_t_search_focus_sync_and_concurrent_inject_text_filter" {
 priv layer JvlCharForwardUi(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>>,
-): marrow.UiV2 {
-    fn viewport() -> (f32, f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.viewport() } }
-    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHostV2(s) } { marrow.UiV2.tokens() } }
+): marrow.Ui {
+    fn viewport() -> (f32, f32) { provide { marrow.SimHost(s) } { marrow.Ui.viewport() } }
+    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHost(s) } { marrow.Ui.tokens() } }
     fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.measure_text(content, font_page, scale, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
     }
     fn line_height(font_page: u8, scale: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.line_height(font_page, scale) }
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
     }
     fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.surface(r, style) }
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
     }
     fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
     }
     fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.item(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
     }
     fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.r#region(id, r, exclude_hud) }
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
     }
     fn sprite(sprite_key: u64, src: marrow.Rect, dst: marrow.Rect, tint: u32) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sprite(sprite_key, src, dst, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sprite(sprite_key, src, dst, tint) }
     }
     fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.nine_slice(sprite_id, r, scale, tile_center, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
     }
     fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
     }
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
-        let base: marrow.InputResult = provide { marrow.SimHostV2(s) } {
-            marrow.UiV2.text_edit(id, val, placeholder, max_bytes, r, opts)
+        let base: marrow.InputResult = provide { marrow.SimHost(s) } {
+            marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts)
         }
         let read_only: bool = (opts & marrow.EDIT_FLAG_READ_ONLY) != 0u8
         if read_only || !base.focused {
@@ -1731,45 +1731,45 @@ priv layer JvlCharForwardUi(
         }
     }
     fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense(id, role, label, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
     }
     fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense_ex(id, role, label, value, checked, enabled, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
     }
-    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHostV2(s) } { marrow.UiV2.hit_test(r) } }
+    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) } }
     fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
     }
     fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot_ex(id, stack, r, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
     }
     fn hovered_ingredient() -> Option<marrow.ItemView> {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hovered_ingredient() }
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
     }
     fn exclusions(mut out: [marrow.Rect]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.exclusions(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
     }
-    fn drag_payload() -> marrow.DragPayload { provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_payload() } }
-    fn set_drag_payload(p: marrow.DragPayload) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_drag_payload(p) } }
-    fn drag_slots(mut out: [u32]) -> u32 { provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_slots(mut out) } }
+    fn drag_payload() -> marrow.DragPayload { provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() } }
+    fn set_drag_payload(p: marrow.DragPayload) { provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) } }
+    fn drag_slots(mut out: [u32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) } }
     fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
     }
-    fn push_clip(r: marrow.Rect) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_clip(r) } }
-    fn pop_clip() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_clip() } }
-    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(layer) } }
-    fn pop_layer() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_layer() } }
+    fn push_clip(r: marrow.Rect) { provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) } }
+    fn pop_clip() { provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() } }
+    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) } }
+    fn pop_layer() { provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() } }
     fn begin_tooltip(id: str, w: f32, h: f32) -> marrow.Rect {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.begin_tooltip(id, w, h) }
+        provide { marrow.SimHost(s) } { marrow.Ui.begin_tooltip(id, w, h) }
     }
-    fn tooltip(id: str, msg: str) { provide { marrow.SimHostV2(s) } { marrow.UiV2.tooltip(id, msg) } }
+    fn tooltip(id: str, msg: str) { provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) } }
     fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.scroll_offset(id, area, content_h, view_h, step_px) }
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
     }
-    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_scroll_offset(id, y) } }
-    fn capture_mouse() { provide { marrow.SimHostV2(s) } { marrow.UiV2.capture_mouse() } }
+    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) } }
+    fn capture_mouse() { provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() } }
     fn set_focus(id: u64) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_focus(id) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_focus(id) }
         std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
             ui.set_focus(mut ctx, id)
         })
@@ -1779,7 +1779,7 @@ priv layer JvlCharForwardUi(
 priv fn jvl_t_hud_with_chars(
     sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>>,
-) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.DataV2, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let chars: Vec<u32> = std.sync.Shared.with_mutex<marrow.SimState, Vec<u32>>(
         sim,
         |mut st: marrow.SimState| -> Vec<u32> {
@@ -1824,7 +1824,7 @@ test "jvl_t_sdk_search_single_typing_tick_and_hud" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         on_init()
@@ -1877,7 +1877,7 @@ test "jvl_t_sdk_search_single_typing_tick_and_hud" {
             st.typed_chars.clear()
         })
 
-        // Enter via UiV2 char_queue submits and blurs, clearing SDK typing ownership.
+        // Enter via Ui char_queue submits and blurs, clearing SDK typing ownership.
         jvl_t_clear_frame_all(sim)
         marrow.sim_click(sim, "jei.overlay.search")
         jvl_t_hud_with_chars(sim, uctx)
@@ -1918,7 +1918,7 @@ test "jvl_t_search_focus_dismissed_when_screen_closes_and_reopens" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
@@ -2042,35 +2042,35 @@ test "jvl_t_search_focus_dismissed_when_screen_closes_and_reopens" {
 priv layer JvlQualifiedFocusUi(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>>,
-): marrow.UiV2 {
-    fn viewport() -> (f32, f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.viewport() } }
-    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHostV2(s) } { marrow.UiV2.tokens() } }
+): marrow.Ui {
+    fn viewport() -> (f32, f32) { provide { marrow.SimHost(s) } { marrow.Ui.viewport() } }
+    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHost(s) } { marrow.Ui.tokens() } }
     fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.measure_text(content, font_page, scale, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
     }
     fn line_height(font_page: u8, scale: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.line_height(font_page, scale) }
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
     }
     fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.surface(r, style) }
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
     }
     fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
     }
     fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.item(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
     }
     fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.r#region(id, r, exclude_hud) }
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
     }
     fn sprite(sprite_key: u64, src: marrow.Rect, dst: marrow.Rect, tint: u32) -> bool {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sprite(sprite_key, src, dst, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sprite(sprite_key, src, dst, tint) }
     }
     fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.nine_slice(sprite_id, r, scale, tile_center, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
     }
     fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
     }
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
         let _ = opts
@@ -2096,45 +2096,45 @@ priv layer JvlQualifiedFocusUi(
         })
     }
     fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense(id, role, label, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
     }
     fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.sense_ex(id, role, label, value, checked, enabled, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
     }
-    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHostV2(s) } { marrow.UiV2.hit_test(r) } }
+    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) } }
     fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot(id, stack, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
     }
     fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.slot_ex(id, stack, r, flags) }
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
     }
     fn hovered_ingredient() -> Option<marrow.ItemView> {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.hovered_ingredient() }
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
     }
     fn exclusions(mut out: [marrow.Rect]) -> u32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.exclusions(mut out) }
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
     }
-    fn drag_payload() -> marrow.DragPayload { provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_payload() } }
-    fn set_drag_payload(p: marrow.DragPayload) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_drag_payload(p) } }
-    fn drag_slots(mut out: [u32]) -> u32 { provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_slots(mut out) } }
+    fn drag_payload() -> marrow.DragPayload { provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() } }
+    fn set_drag_payload(p: marrow.DragPayload) { provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) } }
+    fn drag_slots(mut out: [u32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) } }
     fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
     }
-    fn push_clip(r: marrow.Rect) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_clip(r) } }
-    fn pop_clip() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_clip() } }
-    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHostV2(s) } { marrow.UiV2.push_layer(layer) } }
-    fn pop_layer() { provide { marrow.SimHostV2(s) } { marrow.UiV2.pop_layer() } }
+    fn push_clip(r: marrow.Rect) { provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) } }
+    fn pop_clip() { provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() } }
+    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) } }
+    fn pop_layer() { provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() } }
     fn begin_tooltip(id: str, w: f32, h: f32) -> marrow.Rect {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.begin_tooltip(id, w, h) }
+        provide { marrow.SimHost(s) } { marrow.Ui.begin_tooltip(id, w, h) }
     }
-    fn tooltip(id: str, msg: str) { provide { marrow.SimHostV2(s) } { marrow.UiV2.tooltip(id, msg) } }
+    fn tooltip(id: str, msg: str) { provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) } }
     fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.scroll_offset(id, area, content_h, view_h, step_px) }
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
     }
-    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHostV2(s) } { marrow.UiV2.set_scroll_offset(id, y) } }
-    fn capture_mouse() { provide { marrow.SimHostV2(s) } { marrow.UiV2.capture_mouse() } }
+    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) } }
+    fn capture_mouse() { provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() } }
     fn set_focus(id: u64) {
-        provide { marrow.SimHostV2(s) } { marrow.UiV2.set_focus(id) }
+        provide { marrow.SimHost(s) } { marrow.Ui.set_focus(id) }
         std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
             ui.set_focus(mut ctx, id)
         })
@@ -2158,7 +2158,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
     let expected_focus: u64 = prim.id_hash_full("mod:jei/jei.overlay.search")
     let foreign_focus: u64 = prim.id_hash_full("mod:refinedstorage/rs.search")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { JvlQualifiedFocusUi(sim, uctx) } {
             reset_jei_live_state()
             marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
@@ -2172,7 +2172,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             marrow.sim_set_gui_screen(sim, true, 7u32)
             on_client_tick()
 
-            // 1. Ctrl+F sets UiV2 focus to the qualified search widget ID hash.
+            // 1. Ctrl+F sets Ui focus to the qualified search widget ID hash.
             assert marrow.sim_ui_focused_id(sim) == 0u64
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = marrow.MOD_CTRL
@@ -2202,7 +2202,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             assert jhk_inspect_parity().sdk_search_owned
             assert !jhk_inspect_parity().search_focus_from_key
 
-            // 2. Escape blur clears both SimHostV2 focus and UiContext.focused_id.
+            // 2. Escape blur clears both SimHost focus and UiContext.focused_id.
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
             on_input()
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
@@ -2215,7 +2215,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             )
             assert ctx_after_esc == ""
 
-            // 3. Closing host screen while focused clears UiV2 focus to 0.
+            // 3. Closing host screen while focused clears Ui focus to 0.
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = marrow.MOD_CTRL
             })
@@ -2232,7 +2232,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             assert !jei_load_live_snapshot().search_focused
             assert marrow.sim_ui_focused_id(sim) == 0u64
 
-            // 4. Ctrl+O hide and hud.hidden each clear UiV2 focus to 0 when JEI owns focus.
+            // 4. Ctrl+O hide and hud.hidden each clear Ui focus to 0 when JEI owns focus.
             marrow.sim_set_gui_screen(sim, true, 7u32)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = marrow.MOD_CTRL
@@ -2267,7 +2267,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             marrow.Save.cfg_set("hud.hidden", "0")
 
             // 5. Foreign mod focus is preserved when JEI does not own focus.
-            marrow.UiV2.set_focus(foreign_focus)
+            marrow.Ui.set_focus(foreign_focus)
             assert marrow.sim_ui_focused_id(sim) == foreign_focus
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
             on_input()
@@ -2300,7 +2300,7 @@ test "jvl_t_config_open_disables_background_search_edits" {
     marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), jvl_t_build_mod_mrc2())
     marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), jvl_t_build_mloc2())
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         on_init()
@@ -2395,7 +2395,7 @@ test "jei_v2_pause_screen_suppression_hotbar_clearance_and_catalog_order" {
         dim: 0i32, pad: 0u64,
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
         marrow.sim_set_gui_screen(sim, true, 1u32)
@@ -2540,7 +2540,7 @@ test "recipes and tags from the game, the mod bundle and the server all load, an
     let h_planks_tag: u64 = content.id_hash_full("minecraft:planks")
     let h_ingots_tag: u64 = content.id_hash_full("c:ingots")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), move clot_mrc2)
@@ -2599,7 +2599,7 @@ test "recipes and tags from the game, the mod bundle and the server all load, an
 test "the active player is the one the event names, or the only player online" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         on_init()
         marrow.sim_set_event_context(sim, marrow.event_context_empty())
@@ -2632,7 +2632,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
     let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, jvl_t_small_vcat_hex())
         marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, prim.encode_hex_bytes(jvl_t_vanilla_mrc2().view_of()))
@@ -2894,7 +2894,7 @@ test "jei_v2_container_creative_screen_search_and_3d_input_contracts" {
         dim: 0i32, pad: 0u64,
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, mrc2_hex)
@@ -3221,7 +3221,7 @@ test "jei_v2_zero_id_screen_and_modal_auto_close_contracts" {
         dim: 0i32, pad: 0u64,
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, mrc2_hex)
@@ -3340,7 +3340,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
 
     let foreign_focus: u64 = prim.id_hash_full("mod:refinedstorage/rs.search")
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { JvlQualifiedFocusUi(sim, uctx) } {
             reset_jei_live_state()
             marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
@@ -3587,12 +3587,12 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             on_client_tick()
 
             // Foreign mod focus stays untouched when JEI search is not focused.
-            marrow.UiV2.set_focus(foreign_focus)
+            marrow.Ui.set_focus(foreign_focus)
             marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
             on_client_tick()
             assert marrow.sim_ui_focused_id(sim) == foreign_focus
             marrow.sim_advance_frame(sim)
-            marrow.UiV2.set_focus(0u64)
+            marrow.Ui.set_focus(0u64)
 
             // 4. Rejoin with mc_screen_open == false and ui.mc_container_screen == "0":
             //    centered external mod exclusion >= 48x48 and active gui_screen_id != 0 both show JEI.
@@ -3694,7 +3694,7 @@ test "jei_v2_live_stale_snapshot_screen_open_never_cancels_3d_play" {
         dim: 0i32, pad: 0u64,
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
         let stale: JeiLiveSnapshot = JeiLiveSnapshot.default()
@@ -3791,7 +3791,7 @@ test "jei_v2_live_page_arrows_cancel_over_inventory_without_close_screen" {
         dim: 0i32, pad: 0u64,
     })
 
-    provide { marrow.SimHostV2(sim) } {
+    provide { marrow.SimHost(sim) } {
         provide { marrow.WorldWrite = JvlCountingWorldWrite(sim, closes) } {
         reset_jei_live_state()
         marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
@@ -3850,7 +3850,7 @@ test "jei_v2_live_page_arrows_cancel_over_inventory_without_close_screen" {
         on_hud_2d()
         assert jei_load_live_snapshot().page == 0u32
 
-        // After viewport resize (last_hud_vw != vw) with prior jei.overlay.excl still in UiV2 exclusions,
+        // After viewport resize (last_hud_vw != vw) with prior jei.overlay.excl still in Ui exclusions,
         // clicking '>' at the new right-panel edge still cancels via the self-exclusion-filtered fallback.
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
             s.viewport_w = 860i32
