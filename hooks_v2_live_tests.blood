@@ -1074,6 +1074,7 @@ test "jei_v2_on_hud_2d_respects_hud_hidden_cfg" {
 priv fn jvl_t_budget_hud_2d() needs {
     marrow.Core,
     marrow.Ui,
+    marrow.Gpu,
     marrow.Input,
     marrow.Assets,
     marrow.Data,
@@ -1141,6 +1142,7 @@ priv fn jvl_t_find_right_panel_excl(
 priv fn jvl_t_tap_ctrl_o(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) needs {
     marrow.Core,
     marrow.Ui,
+    marrow.Gpu,
     marrow.Input,
     marrow.Assets,
     marrow.Data,
@@ -1774,12 +1776,41 @@ priv layer JvlCharForwardUi(
             ui.set_focus(mut ctx, id)
         })
     }
+    fn gui_screen_open() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_open() } }
+    fn gui_screen_id() -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_id() } }
+    fn set_clipboard(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.set_clipboard(text) } }
+    fn send_chat(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.send_chat(text) } }
+    fn close_local_screen() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.close_local_screen() } }
+    fn menu_info() -> Option<marrow.MenuInfo> { provide { marrow.SimHost(s) } { marrow.Ui.menu_info() } }
+    fn menu_slots(mut out: [marrow.StackHandle]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_slots(mut out) } }
+    fn menu_carried() -> marrow.StackHandle { provide { marrow.SimHost(s) } { marrow.Ui.menu_carried() } }
+    fn menu_data(mut out: [i32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_data(mut out) } }
+    fn menu_offers(mut out: [marrow.MenuOffer]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_offers(mut out) } }
+    fn open_local_screen(screen_id: u16) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.open_local_screen(screen_id) } }
+    fn client_message_next(after_seq: u64, mut text: [u8]) -> Option<marrow.ClientMessage> {
+        provide { marrow.SimHost(s) } { marrow.Ui.client_message_next(after_seq, mut text) }
+    }
+    fn boss_bar(index: u32, mut name: [u8]) -> Option<(u32, f32, u8)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.boss_bar(index, mut name) }
+    }
+    fn sidebar_line(index: u32, mut text: [u8]) -> Option<(u32, i32)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.sidebar_line(index, mut text) }
+    }
+    fn menu_item_details(slot: u32) -> Option<marrow.ItemDetails> {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_details(slot) }
+    }
+    fn menu_item_enchantments(slot: u32, mut out: [marrow.ItemEnchantment]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_enchantments(slot, mut out) }
+    }
+    fn menu_item_text(slot: u32, kind: u8, index: u32, mut out: [u8]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_text(slot, kind, index, mut out) }
+    }
 }
 
 priv fn jvl_t_hud_with_chars(
     sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>>,
-) needs { marrow.Core, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) needs { marrow.Core, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let chars: Vec<u32> = std.sync.Shared.with_mutex<marrow.SimState, Vec<u32>>(
         sim,
         |mut st: marrow.SimState| -> Vec<u32> {
@@ -2138,6 +2169,35 @@ priv layer JvlQualifiedFocusUi(
         std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
             ui.set_focus(mut ctx, id)
         })
+    }
+    fn gui_screen_open() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_open() } }
+    fn gui_screen_id() -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_id() } }
+    fn set_clipboard(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.set_clipboard(text) } }
+    fn send_chat(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.send_chat(text) } }
+    fn close_local_screen() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.close_local_screen() } }
+    fn menu_info() -> Option<marrow.MenuInfo> { provide { marrow.SimHost(s) } { marrow.Ui.menu_info() } }
+    fn menu_slots(mut out: [marrow.StackHandle]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_slots(mut out) } }
+    fn menu_carried() -> marrow.StackHandle { provide { marrow.SimHost(s) } { marrow.Ui.menu_carried() } }
+    fn menu_data(mut out: [i32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_data(mut out) } }
+    fn menu_offers(mut out: [marrow.MenuOffer]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_offers(mut out) } }
+    fn open_local_screen(screen_id: u16) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.open_local_screen(screen_id) } }
+    fn client_message_next(after_seq: u64, mut text: [u8]) -> Option<marrow.ClientMessage> {
+        provide { marrow.SimHost(s) } { marrow.Ui.client_message_next(after_seq, mut text) }
+    }
+    fn boss_bar(index: u32, mut name: [u8]) -> Option<(u32, f32, u8)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.boss_bar(index, mut name) }
+    }
+    fn sidebar_line(index: u32, mut text: [u8]) -> Option<(u32, i32)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.sidebar_line(index, mut text) }
+    }
+    fn menu_item_details(slot: u32) -> Option<marrow.ItemDetails> {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_details(slot) }
+    }
+    fn menu_item_enchantments(slot: u32, mut out: [marrow.ItemEnchantment]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_enchantments(slot, mut out) }
+    }
+    fn menu_item_text(slot: u32, kind: u8, index: u32, mut out: [u8]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_text(slot, kind, index, mut out) }
     }
 }
 
@@ -3871,6 +3931,769 @@ test "jei_v2_live_page_arrows_cancel_over_inventory_without_close_screen" {
 
         assert std.sync.Shared.with_mutex<u32, u32>(closes, |mut c: u32| -> u32 { c }) == 0u32
         on_shutdown()
+        }
+    }
+}
+
+priv fn jvl_t_set_screen_flags(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    hud_hidden: str,
+    pause: str,
+    container: str,
+    creative: str,
+    creative_search: str,
+    marrow_open: str,
+) {
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        let _ = s.config.insert("hud.hidden", hud_hidden.clone())
+        let _ = s.config.insert("ui.mc_pause_screen", pause.clone())
+        let _ = s.config.insert("ui.mc_container_screen", container.clone())
+        let _ = s.config.insert("ui.mc_creative_screen", creative.clone())
+        let _ = s.config.insert("ui.mc_creative_search", creative_search.clone())
+        let _ = s.config.insert("ui.marrow_screen_open", marrow_open.clone())
+    })
+}
+
+test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>> =
+        std.sync.Shared.new_mutex<ui.UiContext>(ui.UiContext.new())
+    defer std.sync.Shared.release_mutex(move uctx)
+
+    let rows: Vec<JvlVcatRow> = Vec.new<JvlVcatRow>()
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:oak_planks", name: "Oak Planks", tab: "minecraft:building_blocks" })
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:iron_ingot", name: "Iron Ingot", tab: "minecraft:ingredients" })
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_encode_vcat(rows).view_of())
+    let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
+
+    provide { marrow.SimHost(sim) } {
+        provide { JvlQualifiedFocusUi(sim, uctx) } {
+            reset_jei_live_state()
+            marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
+            marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+            on_init()
+            marrow.sim_set_camera_pose(sim, marrow.CameraPose {
+                x: 0.0f64, y: 64.0f64, z: 0.0f64,
+                yaw: 0.0f32, pitch: 0.0f32, partial_tick: 0.0f32,
+                dim: 0i32, pad: 0u64,
+            })
+            marrow.sim_set_gui_screen(sim, true, 0u32)
+            jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+            on_client_tick()
+
+            // Focus search via Ctrl+F and promote ownership into Ui.text_edit.
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_F, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_F, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            jhk_inspect_set_search_query("oak")
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert jei_load_live_snapshot().search_focused
+            assert jhk_inspect_parity().sdk_search_owned
+            assert jei_load_live_snapshot().search_query == "oak"
+
+            // 1. Backspace with sdk_search_owned == true must NOT fire in on_client_tick,
+            //    so when Ui.text_edit consumes the queued KEY_BACKSPACE it deletes once ("oak" -> "oa").
+            marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, true)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "oak"
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+                ui.set_owner_mod(mut ctx, "jei")
+                ui.text_field_set_cursor(mut ctx, "jei.overlay.search", 3u64)
+                ui.push_key_input(mut ctx, marrow.KEY_BACKSPACE)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert jei_load_live_snapshot().search_query == "oa"
+            marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, false)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "oa"
+
+            // 2. Ctrl+A and bare A with sdk_search_owned == true must NOT touch JEI's fallback
+            //    TextEditController or toggle bookmarks while hovering an item.
+            jhk_inspect_set_hovered_key(k_planks)
+            assert !jhk_inspect_search_has_selection()
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_A, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_A, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert !jhk_inspect_search_has_selection()
+            assert jei_hot_box_snapshot().bookmark_count == 0u32
+
+            marrow.sim_set_key(sim, marrow.KEY_A, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_A, false)
+            on_client_tick()
+            assert jei_hot_box_snapshot().bookmark_count == 0u32
+
+            // 3. When the runtime clears ctx.focused_id directly (e.g. Escape blur in runtime),
+            //    the next on_hud_2d clears JEI's focus and stops blocking KEY_E and the next Escape.
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.clear_focus(mut ctx)
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert !jei_load_live_snapshot().search_focused
+            assert !jhk_inspect_parity().sdk_search_owned
+
+            marrow.sim_set_event_cancelled(sim, false)
+            marrow.sim_set_key(sim, marrow.KEY_E, true)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+            marrow.sim_set_key(sim, marrow.KEY_E, false)
+            on_input()
+
+            marrow.sim_set_event_cancelled(sim, false)
+            marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+            marrow.sim_advance_frame(sim)
+
+            // 4. With search unfocused, bare A still bookmarks the hovered item.
+            jhk_inspect_set_hovered_key(k_planks)
+            marrow.sim_set_key(sim, marrow.KEY_A, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_A, false)
+            on_client_tick()
+            assert jei_hot_box_snapshot().bookmark_count == 1u32
+
+            // 5. With sdk_search_owned == false (Ctrl+F before HUD promotion), Backspace and Ctrl+A
+            //    still drive JEI's fallback TextEditController.
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_F, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_F, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert jei_load_live_snapshot().search_focused
+            assert !jhk_inspect_parity().sdk_search_owned
+            jhk_inspect_set_search_query("oa")
+            marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, false)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "o"
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_A, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_A, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert jhk_inspect_search_has_selection()
+
+            on_shutdown()
+        }
+    }
+}
+
+test "jei_v2_264_altgr_char_cancel_and_search_rim_click" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>> =
+        std.sync.Shared.new_mutex<ui.UiContext>(ui.UiContext.new())
+    defer std.sync.Shared.release_mutex(move uctx)
+
+    let rows: Vec<JvlVcatRow> = Vec.new<JvlVcatRow>()
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:iron_ingot", name: "Iron Ingot", tab: "minecraft:ingredients" })
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_encode_vcat(rows).view_of())
+    let expected_focus: u64 = prim.id_hash_full("mod:jei/jei.overlay.search")
+
+    provide { marrow.SimHost(sim) } {
+        provide { JvlQualifiedFocusUi(sim, uctx) } {
+            reset_jei_live_state()
+            marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
+            marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+            on_init()
+            marrow.sim_set_camera_pose(sim, marrow.CameraPose {
+                x: 0.0f64, y: 64.0f64, z: 0.0f64,
+                yaw: 0.0f32, pitch: 0.0f32, partial_tick: 0.0f32,
+                dim: 0i32, pad: 0u64,
+            })
+            marrow.sim_set_gui_screen(sim, true, 0u32)
+            jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+            on_client_tick()
+
+            // Initial HUD frame to locate the inset `edit_r` of `mod:jei/jei.overlay.search`.
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            let edit_opt: Option<marrow.Rect> = std.sync.Shared.with_mutex<ui.UiContext, Option<marrow.Rect>>(
+                uctx,
+                |mut ctx: ui.UiContext| -> Option<marrow.Rect> {
+                    ui.find_node_bounds(ctx, "mod:jei/jei.overlay.search")
+                },
+            )
+            let .Some(edit_r) = edit_opt else { assert false; return }
+            assert !jei_load_live_snapshot().search_focused
+
+            // Unfocused AltGr EV_CHAR is NOT cancelled.
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL | marrow.MOD_ALT
+            })
+            marrow.sim_push_char(sim, 0x40u32) // '@'
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.typed_chars.clear()
+                st.key_mods = 0u8
+            })
+
+            // 1. Left-click on the outer left rim (inside search_r, 1px left of inset edit_r):
+            //    stages qualified focus ID after text_edit and promotes to sdk_search_owned next frame.
+            let rim_x: f32 = edit_r.x - 1.0f32
+            let rim_y: f32 = edit_r.y + 2.0f32
+            jvl_t_clear_frame_all(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.pointer_x = rim_x
+                st.pointer_y = rim_y
+                st.mouse_buttons = 1u32
+            })
+            marrow.sim_click(sim, "jei.overlay.search.rim")
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, rim_x, rim_y, true, true, 0.0f32)
+            })
+            on_hud_2d()
+            assert marrow.sim_ui_focused_id(sim) == expected_focus
+            assert jei_load_live_snapshot().search_focused
+
+            // Next frame (mouse released; begin_frame clears ctx.focus_id, hooks re-stages it).
+            jvl_t_clear_frame_all(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.mouse_buttons = 0u32
+            })
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, rim_x, rim_y, false, false, 0.0f32)
+            })
+            on_hud_2d()
+            assert jhk_inspect_parity().sdk_search_owned
+            assert std.sync.Shared.with_mutex<ui.UiContext, str>(uctx, |mut ctx: ui.UiContext| -> str {
+                ctx.focused_id.clone()
+            }) == "mod:jei/jei.overlay.search"
+
+            // 2. While focused, AltGr (Ctrl+Alt), AltGr+Shift, and Alt EV_CHAR are cancelled;
+            //    pure Ctrl (without Alt) and Super are not cancelled.
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL | marrow.MOD_ALT
+            })
+            marrow.sim_push_char(sim, 0x40u32) // '@'
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert marrow.sim_event_cancelled(sim)
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL | marrow.MOD_ALT | marrow.MOD_SHIFT
+            })
+            marrow.sim_push_char(sim, 0x20ACu32) // Euro sign
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert marrow.sim_event_cancelled(sim)
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_ALT
+            })
+            marrow.sim_push_char(sim, 0x00E9u32)
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert marrow.sim_event_cancelled(sim)
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_push_char(sim, 0x63u32)
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_SUPER
+            })
+            marrow.sim_push_char(sim, 0x63u32)
+            marrow.sim_set_event_cancelled(sim, false)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.typed_chars.clear()
+                st.key_mods = 0u8
+            })
+
+            // 3. Right-click on the outer top 2px rim while unfocused clears the query and focuses search.
+            jhk_inspect_set_search_query("iron")
+            let top_x: f32 = edit_r.x + 4.0f32
+            let top_y: f32 = edit_r.y - 1.0f32
+            jvl_t_clear_frame_all(sim)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.pointer_x = top_x
+                st.pointer_y = top_y
+                let _ = st.right_clicks.insert("jei.overlay.search.rim")
+            })
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.clear_focus(mut ctx)
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, top_x, top_y, false, false, 0.0f32)
+                ui.set_right_click(mut ctx, true)
+            })
+            on_hud_2d()
+            assert jei_load_live_snapshot().search_query == ""
+            assert jei_load_live_snapshot().search_focused
+            assert marrow.sim_ui_focused_id(sim) == expected_focus
+
+            jvl_t_clear_frame_all(sim)
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, top_x, top_y, false, false, 0.0f32)
+            })
+            on_hud_2d()
+            assert jhk_inspect_parity().sdk_search_owned
+
+            on_shutdown()
+        }
+    }
+}
+
+test "jei_v2_264_screen_suppression_matrix_and_creative_search" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+
+    let rows: Vec<JvlVcatRow> = Vec.new<JvlVcatRow>()
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:oak_planks", name: "Oak Planks", tab: "minecraft:building_blocks" })
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_encode_vcat(rows).view_of())
+    let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
+
+    marrow.sim_set_camera_pose(sim, marrow.CameraPose {
+        x: 0.5f64, y: 64.0f64, z: 0.5f64,
+        yaw: 0.0f32, pitch: 0.0f32, partial_tick: 0.0f32,
+        dim: 0i32, pad: 0u64,
+    })
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+        on_init()
+
+        // 1. InventoryScreen / CraftingScreen: shown and clear of 176x166 + 4px.
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        let .Some(inv_r) = jvl_t_find_excl_by_id(sim, "jei.overlay.excl") else { assert false; return }
+        let in_x: f32 = inv_r.x + 10.0f32
+        let in_y: f32 = inv_r.y + 10.0f32
+
+        // 2. PauseScreen: suppressed for both always_show = "0" and "1"; never cancels input.
+        jvl_t_set_screen_flags(sim, "0", "1", "0", "0", "0", "0")
+        marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
+        jvl_t_clear_frame_all(sim)
+        jvl_t_budget_hud_2d()
+        assert jvl_t_total_emitted(sim) == (0u64, 0u64)
+        marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "1")
+        jvl_t_clear_frame_all(sim)
+        jvl_t_budget_hud_2d()
+        assert jvl_t_total_emitted(sim) == (0u64, 0u64)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = in_x
+            s.pointer_y = in_y
+            s.mouse_buttons = 1u32
+        })
+        marrow.sim_set_event_cancelled(sim, false)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.mouse_buttons = 0u32 })
+        on_input()
+        marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_tap_key(sim, marrow.KEY_ESCAPE)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
+
+        // 3. ChatScreen / OptionsScreen / DeathScreen: suppressed even with always_show = "1"
+        //    and even if a stale prior-frame centered mod exclusion is still present.
+        jvl_t_set_screen_flags(sim, "0", "0", "0", "0", "0", "0")
+        jvl_t_clear_frame_all(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.exclusions.push(("mod:enderio/eio.alloy.panel.excl", marrow.rect(232.0f32, 76.0f32, 176.0f32, 208.0f32)))
+        })
+        jvl_t_budget_hud_2d()
+        assert jvl_t_total_emitted(sim) == (0u64, 1u64)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = in_x
+            s.pointer_y = in_y
+            s.mouse_buttons = 1u32
+        })
+        marrow.sim_set_event_cancelled(sim, false)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.mouse_buttons = 0u32 })
+        on_input()
+        marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_set_key(sim, marrow.KEY_E, true)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_set_key(sim, marrow.KEY_E, false)
+        marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_push_char(sim, 0x72u32)
+        on_input()
+        assert !marrow.sim_event_cancelled(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.typed_chars.clear() })
+        marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
+
+        // 4. MarrowScreen with screen_id == 0 (e.g. Alloy Smelter) and NO center exclusion yet: shown.
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "0", "0", "0", "1")
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        assert jvl_t_find_excl_by_id(sim, "jei.overlay.excl").is_some()
+
+        // 5. CreativeModeInventoryScreen with ui.mc_creative_search = "1":
+        //    R/U/A do not hijack typing, while clicking JEI's own search box still works.
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "1", "1", "0")
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        let .Some(cr_r) = jvl_t_find_excl_by_id(sim, "jei.overlay.excl") else { assert false; return }
+        let cr_right: f32 = std.f32.floor((640.0f32 - 195.0f32) * 0.5f32) + 195.0f32
+        assert cr_r.x >= cr_right + 4.0f32
+
+        jhk_inspect_set_hovered_key(k_planks)
+        let keys: [u32; 3] = [marrow.KEY_R, marrow.KEY_U, marrow.KEY_A]
+        let ki: u64 = 0u64
+        while ki < keys.len() {
+            marrow.sim_set_event_cancelled(sim, false)
+            marrow.sim_set_key(sim, keys[ki], true)
+            on_input()
+            assert !marrow.sim_event_cancelled(sim)
+            on_client_tick()
+            marrow.sim_set_key(sim, keys[ki], false)
+            on_input()
+            on_client_tick()
+            ki += 1u64
+        }
+        assert jei_hot_box_snapshot().bookmark_count == 0u32
+
+        // Clicking JEI's own search box still cancels the click for MC and focuses JEI search.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = cr_r.x + 12.0f32
+            s.pointer_y = cr_r.y + cr_r.h - 10.0f32
+            s.mouse_buttons = 1u32
+        })
+        marrow.sim_set_event_cancelled(sim, false)
+        on_input()
+        assert marrow.sim_event_cancelled(sim)
+        jvl_t_clear_frame_all(sim)
+        marrow.sim_click(sim, "jei.overlay.search")
+        on_hud_2d()
+        assert jei_load_live_snapshot().search_focused
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.mouse_buttons = 0u32 })
+        on_input()
+
+        // Once JEI search is focused, typing is cancelled so it does not leak to the vanilla EditBox.
+        marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_push_char(sim, 0x61u32)
+        on_input()
+        assert marrow.sim_event_cancelled(sim)
+
+        on_shutdown()
+    }
+}
+
+test "jei_v2_264_net_c2s_yields_transfer_and_ghost_to_marrow_screen" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let _ = marrow.sim_add_player(sim, 9u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+
+    let ch_xfer: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
+    let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
+    let ch_util: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let k_iron: u64 = content.CanonicalKey.item("minecraft", "iron_ingot").id_hash
+
+    let xfer_raw: Vec<u8> = encode_jei_transfer_v2_packet(net.JeiTransferC2sV2 {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        recipe_id: 42u32
+        category_hash: recipe_type_hash("minecraft:crafting")
+        mode: .CraftOne
+        allow_partial_ghost: false
+    })
+    let .Ok(ghost_raw) = jei_encode_ghost_set_packet(net.GhostSetC2s {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        slot_id: 0u16
+        item_hash: k_iron
+        count: 1i32
+        meta_id: 0u32
+    }) else { assert false; return }
+    let util_raw: [u8; 36] = UtilityPacket.encode(UtilityPacket.new(1u32, UtilityAction.GiveItem(k_iron, 1i64)))
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // 1. ui.marrow_screen_open == "1" (screen_id == 0, no auth): JEI leaves both
+        //    marrow:recipe_transfer and marrow:ghost_set queued, sends no OutOfReach reply,
+        //    and still drains its own UTILITY_CHANNEL.
+        jvl_t_set_screen_flags(sim, "0", "0", "0", "0", "0", "1")
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        marrow.sim_push_packet(sim, ch_util, 9u32, util_raw)
+        on_net_c2s()
+
+        let sn0: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert sn0.c2s_processed == 0u32
+        assert sn0.utility_rejected == 1u32
+        let sent_cnt0: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 {
+            s.sent.len()
+        })
+        assert sent_cnt0 == 0u64
+
+        // Even with JEI_SAVE_KEY_AUTH staged, ui.marrow_screen_open == "1" still yields to the machine mod.
+        let auth_reach: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: false, cheat_enabled: false })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_reach)
+        on_net_c2s()
+        assert jei_load_live_snapshot().c2s_processed == 0u32
+
+        let rbuf: [u8; 128] = [0u8; 128]
+        let .Some((xsid, xlen)) = marrow.Net.recv(ch_xfer, mut rbuf) else { assert false; return }
+        assert xsid == 9u32 && xlen.to_u64() == xfer_raw.len()
+        assert std.bytes.eq(rbuf[0u64..xlen.to_u64()], xfer_raw.view_of())
+        let .Some((gsid, glen)) = marrow.Net.recv(ch_ghost, mut rbuf) else { assert false; return }
+        assert gsid == 9u32 && glen.to_u64() == ghost_raw.len()
+        assert std.bytes.eq(rbuf[0u64..glen.to_u64()], ghost_raw.view_of())
+
+        // 2. Non-zero active_screen_id without ui.marrow_screen_open and without auth blob also yields.
+        let empty_auth: [u8; 0] = []
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, empty_auth)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            let _ = s.config.remove("ui.marrow_screen_open")
+        })
+        marrow.sim_set_gui_screen(sim, true, 7u32)
+        on_client_tick()
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 { s.sent.len() }) == 0u64
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 3. Vanilla container screen (ui.marrow_screen_open == "0", screen_id == 0): JEI drains as before.
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        on_client_tick()
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_none()
+        let res_opt: Option<net.JeiTransferResultS2c> = std.sync.Shared.with_mutex<marrow.SimState, Option<net.JeiTransferResultS2c>>(
+            sim,
+            |mut s: marrow.SimState| -> Option<net.JeiTransferResultS2c> {
+                if s.sent.len() == 0u64 { .None } else { decode_jei_transfer_result_packet(s.sent[0u64].payload.view_of()) }
+            },
+        )
+        assert match res_opt {
+            .Some(r) => r.status == .OutOfReach && r.recipe_id == 42u32
+            .None => false
+        }
+
+        on_shutdown()
+    }
+}
+
+test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>> =
+        std.sync.Shared.new_mutex<ui.UiContext>(ui.UiContext.new())
+    defer std.sync.Shared.release_mutex(move uctx)
+
+    let rows: Vec<JvlVcatRow> = Vec.new<JvlVcatRow>()
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:oak_planks", name: "Oak Planks", tab: "minecraft:building_blocks" })
+    rows.push(JvlVcatRow { kind: JEI_VCAT_KIND_ITEM, max_stack: 64u8, max_damage: 0i32, id: "minecraft:iron_ingot", name: "Iron Ingot", tab: "minecraft:ingredients" })
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_encode_vcat(rows).view_of())
+
+    provide { marrow.SimHost(sim) } {
+        provide { JvlQualifiedFocusUi(sim, uctx) } {
+            reset_jei_live_state()
+            marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
+            marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+            on_init()
+            marrow.sim_set_camera_pose(sim, marrow.CameraPose {
+                x: 0.0f64, y: 64.0f64, z: 0.0f64,
+                yaw: 0.0f32, pitch: 0.0f32, partial_tick: 0.0f32,
+                dim: 0i32, pad: 0u64,
+            })
+            marrow.sim_set_gui_screen(sim, true, 0u32)
+            jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+            on_client_tick()
+
+            // Submit two queries ("oak", then "iron") with Enter through Ui.text_edit.
+            let submitted_qs: [str; 2] = ["oak", "iron"]
+            let qi: u64 = 0u64
+            while qi < 2u64 {
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.key_mods = marrow.MOD_CTRL
+                })
+                marrow.sim_set_key(sim, marrow.KEY_F, true)
+                on_client_tick()
+                marrow.sim_set_key(sim, marrow.KEY_F, false)
+                std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                    st.key_mods = 0u8
+                })
+                on_client_tick()
+                jhk_inspect_set_search_query(submitted_qs[qi])
+                std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                    ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+                    ui.push_key_input(mut ctx, marrow.KEY_ENTER)
+                })
+                jvl_t_clear_frame_all(sim)
+                on_hud_2d()
+                assert !jei_load_live_snapshot().search_focused
+                assert !jhk_inspect_parity().sdk_search_owned
+                assert !jhk_inspect_parity().search_focus_from_key
+                qi += 1u64
+            }
+
+            // Re-focus with a draft "dr" and promote into Ui.text_edit (sdk_search_owned == true).
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_F, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_F, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            jhk_inspect_set_search_query("dr")
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert jhk_inspect_parity().sdk_search_owned
+            assert !jhk_inspect_parity().search_focus_from_key
+
+            // Pressing Ctrl+F while already SDK-focused keeps sdk_search_owned == true
+            // and does not flip search_focus_from_key back on.
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_F, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_F, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert jhk_inspect_parity().sdk_search_owned
+            assert !jhk_inspect_parity().search_focus_from_key
+
+            // 1. With sdk_search_owned == true, KEY_UP / KEY_DOWN must NOT fire in on_client_tick;
+            //    Ui.text_edit alone walks "dr" -> "iron" -> "oak" -> "iron" -> "dr" with no snap-back.
+            let nav_keys: [u32; 4] = [marrow.KEY_UP, marrow.KEY_UP, marrow.KEY_DOWN, marrow.KEY_DOWN]
+            let before_qs: [str; 4] = ["dr", "iron", "oak", "iron"]
+            let after_qs: [str; 4] = ["iron", "oak", "iron", "dr"]
+            let ni: u64 = 0u64
+            while ni < 4u64 {
+                marrow.sim_set_key(sim, nav_keys[ni], true)
+                on_client_tick()
+                assert jei_load_live_snapshot().search_query == before_qs[ni]
+                std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                    ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+                    ui.push_key_input(mut ctx, nav_keys[ni])
+                })
+                jvl_t_clear_frame_all(sim)
+                on_hud_2d()
+                assert jei_load_live_snapshot().search_query == after_qs[ni]
+                marrow.sim_set_key(sim, nav_keys[ni], false)
+                on_client_tick()
+                ni += 1u64
+            }
+
+            // 2. Rebound Ctrl+Up (has_cmd_mod == true) still fires JEI's handler while SDK-focused.
+            jhk_inspect_set_keybind(JHK_KB_PREV_SEARCH, marrow.KEY_UP, marrow.MOD_CTRL)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_UP, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_UP, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "iron"
+            jhk_inspect_set_keybind(JHK_KB_PREV_SEARCH, marrow.KEY_UP, 0u8)
+
+            // 3. With sdk_search_owned == false (Ctrl+F before HUD promotion), KEY_UP / KEY_DOWN
+            //    still walk JEI's fallback SearchHistory in on_client_tick.
+            std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
+                ui.clear_focus(mut ctx)
+                ui.begin_frame_logical(mut ctx, 640i32, 360i32, 1.0f32, 0.0f32, 0.0f32, false, false, 0.0f32)
+            })
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert !jhk_inspect_parity().sdk_search_owned
+
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = marrow.MOD_CTRL
+            })
+            marrow.sim_set_key(sim, marrow.KEY_F, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_F, false)
+            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+                st.key_mods = 0u8
+            })
+            on_client_tick()
+            assert jei_load_live_snapshot().search_focused
+            assert !jhk_inspect_parity().sdk_search_owned
+            jhk_inspect_set_search_query("")
+
+            marrow.sim_set_key(sim, marrow.KEY_UP, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_UP, false)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "iron"
+
+            marrow.sim_set_key(sim, marrow.KEY_UP, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_UP, false)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "oak"
+
+            marrow.sim_set_key(sim, marrow.KEY_DOWN, true)
+            on_client_tick()
+            marrow.sim_set_key(sim, marrow.KEY_DOWN, false)
+            on_client_tick()
+            assert jei_load_live_snapshot().search_query == "iron"
+
+            on_shutdown()
         }
     }
 }
