@@ -1893,7 +1893,8 @@ pub fn decode_jei_state_tlv_raw(raw: [u8]) -> JeiSavedState fails { save.SaveErr
             break
         }
         if f.tag == JTS_TLV_TAG_BOOKMARKS {
-            if save.SaveReader.read_nested(r, f) is .Some(br) {
+            if save.SaveReader.read_nested(r, f) is .Some(br_in) {
+                let br = br_in
                 loop {
                     let .Some(bf) = save.SaveReader.next_field(mut br) else { break }
                     if bf.tag == 1u16 {
@@ -1920,7 +1921,8 @@ pub fn decode_jei_state_tlv_raw(raw: [u8]) -> JeiSavedState fails { save.SaveErr
             }
             inv_saves = decode_saves_jeisav01(ib)?
         } else if f.tag == JTS_TLV_TAG_FAVORITES {
-            if save.SaveReader.read_nested(r, f) is .Some(fr) {
+            if save.SaveReader.read_nested(r, f) is .Some(fr_in) {
+                let fr = fr_in
                 loop {
                     let .Some(ef) = save.SaveReader.next_field(mut fr) else { break }
                     if ef.tag == 1u16 {
@@ -1937,7 +1939,8 @@ pub fn decode_jei_state_tlv_raw(raw: [u8]) -> JeiSavedState fails { save.SaveErr
                 }
             }
         } else if f.tag == JTS_TLV_TAG_HISTORY {
-            if save.SaveReader.read_nested(r, f) is .Some(hr) {
+            if save.SaveReader.read_nested(r, f) is .Some(hr_in) {
+                let hr = hr_in
                 let raw_cap: u32 = save.SaveReader.get_optional_u32(hr, 2u16) ?? HISTORY_CAPACITY
                 let cap: u32 = if raw_cap == 0u32 || raw_cap > HISTORY_CAPACITY {
                     HISTORY_CAPACITY
@@ -1949,7 +1952,8 @@ pub fn decode_jei_state_tlv_raw(raw: [u8]) -> JeiSavedState fails { save.SaveErr
                 loop {
                     let .Some(hf) = save.SaveReader.next_field(mut hr) else { break }
                     if hf.tag == 3u16 && hstack.entries.len() < cap.to_u64() {
-                        if save.SaveReader.read_nested(hr, hf) is .Some(er) {
+                        if save.SaveReader.read_nested(hr, hf) is .Some(er_in) {
+                            let er = er_in
                             let k_u8: u8 = 0u8
                             let tkey: u64 = 0u64
                             let tab_i: u32 = 0u32
