@@ -6,6 +6,7 @@ Mod {
     name: "JEI (Unofficial Marrow Port)"
     version: "0.1.0"
     side: .Both
+    sdk: "^0.3.1"
     mc: ["26.4.1"]
     caps: [.Render, .WorldRead, .WorldWrite, .Input, .Hud, .Assets, .Net]
     hooks: [.Init, .Shutdown, .ClientTick, .Hud2d, .Input, .NetC2s, .NetS2c, .WorldLoad, .WorldSave, .WorldRenderInstanced]
