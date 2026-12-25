@@ -2824,7 +2824,7 @@ pub fn jei_on_hud_2d(mut st: JeiRuntimeState, mut ctx: ui.UiContext) {
 pub fn on_hud_2d_with_host(
     mut st: JeiRuntimeState,
     mut ctx: ui.UiContext,
-) needs { marrow.Core, marrow.Ui } {
+) needs { marrow.Core, marrow.Ui, marrow.Net } {
     if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_HUD_HIDDEN_CFG_KEY, ""))
         || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
     {
@@ -4401,92 +4401,3 @@ pub fn jei_load_from_clot(
     .Ok((items_added, recipes_added))
 }
 
-priv fn jh_read_subtable(fourcc: u32) -> Vec<u8> needs { marrow.Data } {
-    let probe: [u8; 0] = []
-    let needed: i64 = marrow.Data.read_bin_subtable(fourcc, mut probe)
-    if needed <= 0i64 || needed > JH_MAX_SUBTABLE_BYTES {
-        return Vec.new<u8>()
-    }
-    let buf: Vec<u8> = Vec.filled<u8>(needed.to_u64(), 0u8)
-    let got: i64 = marrow.Data.read_bin_subtable(fourcc, mut buf.view_of_mut())
-    if got != needed {
-        return Vec.new<u8>()
-    }
-    buf
-}
-
-priv fn jh_data_localize_key(key: str) -> Option<str> needs { marrow.Data } {
-    let kh: u64 = content.id_hash_full(key)
-    let buf: [u8; 256] = [0u8; 256]
-    let n: u32 = marrow.Data.localize(kh, mut buf)
-    if n == 0u32 {
-        return .None
-    }
-    let cap: u64 = if n.to_u64() > 256u64 { 256u64 } else { n.to_u64() }
-    if std.bytes.is_valid_utf8(buf[0u64..cap]) {
-        .Some(std.text.from_utf8_lossy(buf[0u64..cap]))
-    } else {
-        .None
-    }
-}
-
-/// Canonical `.Init` hook populating `st` from mounted `marrow.Data` binary subtables
-/// (`MLC2`/`MLOC`, `MCNT`, `MTAG`, `MRC2`) keyed strictly by `content.CanonicalKey`,
-/// falling back to `marrow.Data.localize` when a key is not present in `MLOC2`.
-pub fn jei_on_init(mut st: JeiRuntimeState) needs { marrow.Data } {
-    let mloc_buf: Vec<u8> = jh_read_subtable(text.MLOC2_MAGIC)
-    if mloc_buf.len() == 0u64 {
-        mloc_buf = jh_read_subtable(datapack.MLOC2_MAGIC)
-    }
-    let loc: str = st.locale.clone()
-    if mloc_buf.len() > 0u64 {
-        let _: bool = jei_load_mloc2(mut st, mloc_buf.view_of(), loc)
-    }
-
-    let mcnt_buf: Vec<u8> = jh_read_subtable(content.CONTENT_MAGIC)
-    if mcnt_buf.len() > 0u64 {
-        let _: u32 = jei_populate_catalog_from_mcnt_with_mloc(mut st, mcnt_buf.view_of(), mloc_buf.view_of(), loc)
-    }
-
-    if mloc_buf.len() == 0u64 {
-        let i: u64 = 0u64
-        let n: u64 = st.catalog.entries.len()
-        while i < n {
-            if i < st.catalog_ids.len() && st.catalog_ids[i].len() > 0u64 {
-                let (ns, path, _): (str, str, str) = jh_split_ns_path(st.catalog_ids[i])
-                let kind: u8 = if i < st.catalog_keys.len() {
-                    st.catalog_keys[i].kind
-                } else {
-                    content.RES_KIND_ITEM
-                }
-                let prefix: str = if kind == content.RES_KIND_BLOCK {
-                    "block"
-                } else if kind == content.RES_KIND_FLUID {
-                    "fluid_type"
-                } else if kind == content.RES_KIND_CHEMICAL {
-                    "chemical"
-                } else {
-                    "item"
-                }
-                if jh_data_localize_key(jh_lang_key(prefix, ns, path)) is .Some(loc_s) {
-                    st.catalog.entries[i].name = move loc_s
-                    st.catalog.built = false
-                }
-            }
-            i += 1u64
-        }
-    }
-
-    let empty_names: [str; 0] = []
-    let mtag_buf: Vec<u8> = jh_read_subtable(datapack.MTAG_MAGIC)
-    if mtag_buf.len() > 0u64 {
-        let _: u32 = jei_load_mtag(mut st, mtag_buf.view_of(), empty_names)
-    }
-
-    let mrcp_buf: Vec<u8> = jh_read_subtable(craft.MRCP_MAGIC)
-    if mrcp_buf.len() > 0u64 {
-        let _: Result<u32, craft.MrcpError> = jei_load_mrcp(mut st, mrcp_buf.view_of())
-    }
-
-    jei_rebuild_catalog(mut st)
-}

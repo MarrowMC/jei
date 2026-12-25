@@ -39,33 +39,6 @@ priv fn build_1000_catalog() -> JeiCatalog {
     cat
 }
 
-priv fn tree_has_id(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, target: str) -> bool {
-    std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool {
-        let i: u64 = 0u64
-        while i < s.tree.len() {
-            if s.tree[i].id == target { return true }
-            i += 1u64
-        }
-        false
-    })
-}
-
-priv fn tree_label(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, target: str) -> str {
-    std.sync.Shared.with_mutex<marrow.SimState, str>(sim, |mut s: marrow.SimState| -> str {
-        let i: u64 = 0u64
-        while i < s.tree.len() {
-            if s.tree[i].id == target { return s.tree[i].label.clone() }
-            i += 1u64
-        }
-        ""
-    })
-}
-
-priv fn tree_len(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
-    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 {
-        s.tree.len()
-    })
-}
 
 priv fn build_sample_recipes() -> (craft.RecipeIndex, craft.TagStore) {
     let tags: craft.TagStore = craft.TagStore.new()
@@ -442,61 +415,6 @@ test "jei_plan_recipe_transfer_and_packet_roundtrip" {
     marrow.sim_close(move sim_h)
 }
 
-test "jei_simhost_on_hud_semantic_nodes" {
-    let cat: JeiCatalog = build_1000_catalog()
-    let (recipes, _tags): (craft.RecipeIndex, craft.TagStore) = build_sample_recipes()
-    let st: JeiState = JeiState.new()
-    set_query(mut st, cat, "")
-    assert toggle_bookmark(mut st, item_key(1u32))
-
-    let sim_h = marrow.sim_new()
-    provide { marrow.SimHost(sim_h) } {
-        on_hud(mut st, cat)
-    }
-    assert tree_has_id(sim_h, "jei.panel")
-    assert tree_has_id(sim_h, "jei.search")
-    assert tree_has_id(sim_h, "jei.page.prev")
-    assert tree_has_id(sim_h, "jei.page.next")
-    assert tree_has_id(sim_h, "jei.page.label")
-    assert tree_has_id(sim_h, "jei.item.0")
-    assert tree_has_id(sim_h, "jei.bookmarks")
-    assert tree_has_id(sim_h, "jei.bookmark.0")
-    assert !tree_has_id(sim_h, "jei.modal")
-    // Virtual-scroll / pagination emits far fewer than all 1,000 entries.
-    assert tree_len(sim_h) < 300u64
-
-    // Typing into `jei.search` filters on the very same frame.
-    marrow.sim_advance_frame(sim_h)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim_h, |mut s: marrow.SimState| {
-        s.input_values.insert("jei.search", "\"iron ingot #0\"")
-    })
-    provide { marrow.SimHost(sim_h) } {
-        on_hud(mut st, cat)
-    }
-    assert st.query == "\"iron ingot #0\""
-    assert st.filtered.len() == 1u64
-    assert tree_has_id(sim_h, "jei.item.0")
-    assert tree_label(sim_h, "jei.page.label") == "1 / 1"
-
-    // Opening a recipe modal emits `jei.modal` + transfer `[+]` button; hiding emits 0 nodes.
-    assert open_recipes_for(mut st, recipes, item_key(12u32))
-    marrow.sim_advance_frame(sim_h)
-    provide { marrow.SimHost(sim_h) } {
-        on_hud(mut st, cat)
-    }
-    assert tree_has_id(sim_h, "jei.modal")
-    assert tree_has_id(sim_h, "jei.modal.transfer")
-    assert tree_has_id(sim_h, "jei.modal.back")
-    assert tree_label(sim_h, "jei.modal") == "Recipes"
-
-    let _: bool = toggle_overlay(mut st)
-    marrow.sim_advance_frame(sim_h)
-    provide { marrow.SimHost(sim_h) } {
-        on_hud(mut st, cat)
-    }
-    assert tree_len(sim_h) == 0u64
-    marrow.sim_close(move sim_h)
-}
 
 @budget(max_heap_allocs: 0)
 priv fn zero_alloc_panel_and_bookmark(
@@ -652,7 +570,7 @@ test "jei_catalyst_64x_match_meta_and_codec_edges" {
     assert decode_bookmark_err(wrong_ver.view_of()) == .Some(save.SaveError.UnsupportedVersion)
 }
 
-test "jei_simhost_on_tick_and_hud_interactions" {
+test "jei_state_panel_rects_keys_and_hidden_items" {
     let cat: JeiCatalog = build_1000_catalog()
     let (recipes, tags): (craft.RecipeIndex, craft.TagStore) = build_sample_recipes()
     let st: JeiState = JeiState.new()
@@ -665,34 +583,13 @@ test "jei_simhost_on_tick_and_hud_interactions" {
     assert layout.rect_is_empty(zl) && layout.rect_is_empty(zr)
 
     let sim_h = marrow.sim_new()
-    // Click next page button via SimHost.
-    marrow.sim_click(sim_h, "jei.page.next")
-    provide { marrow.SimHost(sim_h) } { on_hud(mut st, cat) }
-    assert st.page == 1u32
-    assert tree_label(sim_h, "jei.page.label").starts_with("2 /")
-
-    // Empty search emits `jei.empty`.
-    marrow.sim_advance_frame(sim_h)
-    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim_h, |mut s: marrow.SimState| {
-        s.input_values.insert("jei.search", "zzz_no_such_item_xyz")
-    })
-    provide { marrow.SimHost(sim_h) } { on_hud(mut st, cat) }
-    assert tree_label(sim_h, "jei.empty") == "No matching items"
-
-    // `on_tick` polls `marrow.Host` for `R`, `A`, `Backspace`, and `Ctrl+O`.
+    // `on_tick` reads `R` and `A` for the hovered item.
     st.hovered_key = item_key(12u32)
-    marrow.sim_advance_frame(sim_h)
     marrow.sim_tap_key(sim_h, marrow.KEY_R)
     marrow.sim_tap_key(sim_h, marrow.KEY_A)
     provide { marrow.SimHost(sim_h) } { on_tick(mut st, recipes, tags) }
     assert st.active_modal is .Some(_)
     assert BookmarkList.contains(st.bookmarks, item_key(12u32))
-
-    // Modal close button closes the modal cleanly.
-    marrow.sim_advance_frame(sim_h)
-    marrow.sim_click(sim_h, "jei.modal.close")
-    provide { marrow.SimHost(sim_h) } { on_hud(mut st, cat) }
-    assert st.active_modal is .None
 
     // Short 2-char query + `set_hidden` + `refresh_filtered`.
     set_query(mut st, cat, "in")

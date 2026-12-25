@@ -571,10 +571,6 @@ test "jei_real_ghost_drag_utility_overlays_on_init_and_mtlv_save" {
     let sim_h = marrow.sim_new()
     defer marrow.sim_close(move sim_h)
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim_h, |mut s: marrow.SimState| {
-        s.bin_subtables.insert(content.CONTENT_MAGIC, mcnt)
-        s.bin_subtables.insert(datapack.MTAG_MAGIC, mtag)
-        s.bin_subtables.insert(text.MLOC2_MAGIC, mloc)
-        s.bin_subtables.insert(craft.MRCP_MAGIC, mrcp)
         s.loopback = true
         s.mc_version = 12101u32
         s.dims[0u64].blocks.insert(marrow.pack_block_pos(0i32, 63i32, 0i32), 1u32)
@@ -582,9 +578,13 @@ test "jei_real_ghost_drag_utility_overlays_on_init_and_mtlv_save" {
     })
 
     let st: JeiRuntimeState = JeiRuntimeState.new()
-    provide { marrow.SimHost(sim_h) } {
-        jei_on_init(mut st)
-    }
+    let loc: str = st.locale.clone()
+    let _: bool = jei_load_mloc2(mut st, mloc.view_of(), loc.clone())
+    let _: u32 = jei_populate_catalog_from_mcnt_with_mloc(mut st, mcnt.view_of(), mloc.view_of(), loc)
+    let empty_names: [str; 0] = []
+    let _: u32 = jei_load_mtag(mut st, mtag.view_of(), empty_names)
+    let _: Result<u32, craft.MrcpError> = jei_load_mrcp(mut st, mrcp.view_of())
+    jei_rebuild_catalog(mut st)
     assert JeiCatalog.len(st.catalog) == 19u32
     assert st.recipes.recipes.len() == 8u64
 
