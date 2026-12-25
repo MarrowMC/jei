@@ -340,11 +340,7 @@ priv fn jvl_t_count_surface_rgba(sim: std.sync.Shared<std.sync.Mutex<marrow.SimS
     })
 }
 
-priv layer JvlStaleDataV2: marrow.Data {
-    fn tag_has(_tag_hash: u64, _key: resource.ResourceKey) -> bool { false }
-    fn recipe_count() -> u32 { 0u32 }
-    fn find_def_id(_table_idx: u8, _id_hash: u64) -> Option<u32> { .None }
-    fn canonical_hash(_table_idx: u8, _def_id: u32) -> Option<u64> { .None }
+priv layer JvlStaleDataV2: marrow.Data needs { marrow.Data } {
     fn read_clot_section(section_id: u8, mut _out: [u8]) -> i64 {
         if section_id == 10u8 || section_id == 11u8 || section_id == 12u8 || section_id == 13u8 {
             -2i64
@@ -352,14 +348,10 @@ priv layer JvlStaleDataV2: marrow.Data {
             -1i64
         }
     }
-    fn registry_ids(_registry_hash: u64, mut _out: [u8]) -> i64 { -1i64 }
+    ..
 }
 
-priv layer JvlZeroAllocDataV2(mcnt_len: i64, mrc2_len: i64, mloc_len: i64): marrow.Data {
-    fn tag_has(_tag_hash: u64, _key: resource.ResourceKey) -> bool { false }
-    fn recipe_count() -> u32 { 0u32 }
-    fn find_def_id(_table_idx: u8, _id_hash: u64) -> Option<u32> { .None }
-    fn canonical_hash(_table_idx: u8, _def_id: u32) -> Option<u64> { .None }
+priv layer JvlZeroAllocDataV2(mcnt_len: i64, mrc2_len: i64, mloc_len: i64): marrow.Data needs { marrow.Data } {
     fn read_clot_section(section_id: u8, mut _out: [u8]) -> i64 {
         if section_id == 10u8 {
             mcnt_len
@@ -371,7 +363,7 @@ priv layer JvlZeroAllocDataV2(mcnt_len: i64, mrc2_len: i64, mloc_len: i64): marr
             -1i64
         }
     }
-    fn registry_ids(_registry_hash: u64, mut _out: [u8]) -> i64 { -1i64 }
+    ..
 }
 
 @budget(max_heap_allocs: 0)
@@ -382,7 +374,7 @@ priv fn jvl_t_zero_alloc_steady_idle_probe(
     mcnt_len: i64,
     mrc2_len: i64,
     mloc_len: i64,
-) -> bool {
+) -> bool needs { marrow.Data } {
     let sig_same: bool = jei_vcat_signature_matches(cached_len, cached_hash, raw_hex)
     let hidden_menu: bool = jhk_is_hud_idle_hidden(true, true, true, true, true, false)
     let hidden_off: bool = jhk_is_hud_idle_hidden(false, false, false, true, true, true)
