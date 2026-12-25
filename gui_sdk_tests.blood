@@ -215,26 +215,26 @@ test "jsdkt_pack_builder_emits_all_40_keybinds" {
     let .Ok(cv) = content.ContentPackView.open(raw) else { assert false; return }
     assert content.ContentPackView.count(cv, content.TBL_KEYBIND) == 40u32
 
-    let .Some(kb_r) = content.find_keybind(raw, content.id_hash("jei", "show_recipes")) else { assert false; return }
+    let .Some(kb_r) = content.find_keybind(raw, content.id_hash("jei", "showRecipe")) else { assert false; return }
     assert kb_r.default_key == input.KEY_R.to_u16()
-    let .Some(kb_u) = content.find_keybind(raw, content.id_hash("jei", "show_uses")) else { assert false; return }
+    let .Some(kb_u) = content.find_keybind(raw, content.id_hash("jei", "showUses")) else { assert false; return }
     assert kb_u.default_key == input.KEY_U.to_u16()
-    let .Some(kb_o) = content.find_keybind(raw, content.id_hash("jei", "toggle_overlay")) else { assert false; return }
+    let .Some(kb_o) = content.find_keybind(raw, content.id_hash("jei", "toggleOverlay")) else { assert false; return }
     assert kb_o.default_key == input.KEY_O.to_u16() && kb_o.mod_mask == content.KEYMOD_CTRL
-    let .Some(kb_f) = content.find_keybind(raw, content.id_hash("jei", "focus_search")) else { assert false; return }
+    let .Some(kb_f) = content.find_keybind(raw, content.id_hash("jei", "focusSearch")) else { assert false; return }
     assert kb_f.default_key == input.KEY_F.to_u16() && kb_f.mod_mask == content.KEYMOD_CTRL
-    assert content.find_keybind(raw, content.id_hash("jei", "toggle_cheat_mode")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "toggle_edit_mode")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "next_page")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "previous_page")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "next_recipe_page")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "previous_recipe_page")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "next_category")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "previous_category")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "toggle_bookmark_overlay")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "toggle_hide_ingredient")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "toggle_wildcard_hide_ingredient")) is .Some(_)
-    assert content.find_keybind(raw, content.id_hash("jei", "copy_recipe_id")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "toggleCheatMode")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "toggleEditMode")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "nextPage")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "previousPage")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "nextRecipePage")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "previousRecipePage")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "nextCategory")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "previousCategory")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "toggleBookmarkOverlay")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "toggleHideIngredient")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "toggleWildcardHideIngredient")) is .Some(_)
+    assert content.find_keybind(raw, content.id_hash("jei", "copy.recipe.id")) is .Some(_)
     let .Some(kb_f7) = content.find_keybind(raw, content.id_hash("jei", "spawn_light_overlay")) else { assert false; return }
     assert kb_f7.default_key == input.KEY_F7.to_u16()
     let .Some(kb_f9) = content.find_keybind(raw, content.id_hash("jei", "chunk_boundaries")) else { assert false; return }

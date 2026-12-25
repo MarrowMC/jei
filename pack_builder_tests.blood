@@ -438,12 +438,13 @@ test "jpb_companion_clot_layout_determinism_and_blake3" {
     assert cap_n == 1u32 && cap_len == 8u64
     assert std.bytes.load_u64_le(raw, cap_off) == JPB_T_EXPECTED_CAPS
 
-    // Section 4 (`SECT_ASSET_VFS`): 2 sorted entries (`pack.mcmeta` + manifest), zero PNGs.
+    // Section 4 (`SECT_ASSET_VFS`): 3 sorted entries (`pack.mcmeta`, manifest, lang overlay), zero PNGs.
     let (vfs_off, vfs_n, vfs_len): (u64, u32, u64) = jpb_t_section_bounds(raw, 4u64)
-    assert vfs_n == 2u32 && vfs_len == 64u64
+    assert vfs_n == 3u32 && vfs_len == 96u64
     let h0: u64 = std.bytes.load_u64_le(raw, vfs_off)
     let h1: u64 = std.bytes.load_u64_le(raw, vfs_off + 8u64)
-    assert h0 < h1
+    let h2: u64 = std.bytes.load_u64_le(raw, vfs_off + 16u64)
+    assert h0 < h1 && h1 < h2
 
     let .Some(mcmeta_bytes) = jpb_t_lookup_clot_asset(raw, JEI_PACK_MCMETA_PATH) else {
         assert false
@@ -457,25 +458,36 @@ test "jpb_companion_clot_layout_determinism_and_blake3" {
     }
     assert std.bytes.eq(manifest_bytes, jei_expected_sprite_manifest())
 
+    let .Some(lang_bytes) = jpb_t_lookup_clot_asset(raw, JEI_LANG_OVERLAY_PATH) else {
+        assert false
+        return
+    }
+    assert std.bytes.eq(lang_bytes, build_jei_lang_overlay_en_us())
+
     // Inspect every VFS entry path to ensure no PNG or `assets/jei/` file is shadowed.
     let seen_meta: bool = false
     let seen_manifest: bool = false
+    let seen_lang: bool = false
     let vi: u64 = 0u64
-    while vi < 2u64 {
-        let p_off: u64 = std.bytes.load_u32_le(raw, vfs_off + 16u64 + vi * 4u64).to_u64()
-        let p_len: u64 = std.bytes.load_u32_le(raw, vfs_off + 24u64 + vi * 4u64).to_u64()
+    while vi < 3u64 {
+        let p_off: u64 = std.bytes.load_u32_le(raw, vfs_off + 24u64 + vi * 4u64).to_u64()
+        let p_len: u64 = std.bytes.load_u32_le(raw, vfs_off + 36u64 + vi * 4u64).to_u64()
         let p_slice: [u8] = arena[p_off..p_off + p_len]
         if std.bytes.eq(p_slice, JEI_PACK_MCMETA_PATH) {
             seen_meta = true
         } else if std.bytes.eq(p_slice, JEI_SPRITE_MANIFEST_PATH) {
             seen_manifest = true
+        } else if std.bytes.eq(p_slice, JEI_LANG_OVERLAY_PATH) {
+            seen_lang = true
         } else {
             assert false
         }
         vi += 1u64
     }
-    assert seen_meta && seen_manifest
+    assert seen_meta && seen_manifest && seen_lang
     assert jpb_t_lookup_clot_asset(raw, "assets/jei/textures/gui/sprites/slot.png") is .None
+    assert jpb_t_lookup_clot_asset(raw, "assets/jei/lang/en_us.json") is .None
+    assert content.clot_localization(raw).len() == 0u64
 }
 
 test "jpb_sprite_hash_table_collision_disambiguation" {
@@ -577,7 +589,7 @@ test "jpb_keybinds_match_config_defaults_and_mcnt_clot_determinism" {
     assert content.count_of(mcnt, content.TBL_KEYBIND) == JEI_MCNT_KEYBIND_COUNT
 
     // All 40 `TBL_KEYBIND` entries are sorted with strictly unique `id_hash` values and
-    // reference valid `BIND_CATEGORY` (`"JEI"`) strings.
+    // reference valid upstream `key.category.jei.*` category keys.
     let prev_hash: u64 = 0u64
     let ti: u32 = 0u32
     while ti < JEI_MCNT_KEYBIND_COUNT {
@@ -591,49 +603,88 @@ test "jpb_keybinds_match_config_defaults_and_mcnt_clot_determinism" {
         prev_hash = kd.id_hash
         let name_bytes: [u8] = content.read_str(mcnt, kd.name_off, kd.name_len)
         assert std.hash.xxh64(name_bytes, 0u64) == kd.id_hash
-        assert std.bytes.eq(content.read_str(mcnt, kd.category_off, kd.category_len), BIND_CATEGORY)
+        let cat_bytes: [u8] = content.read_str(mcnt, kd.category_off, kd.category_len)
+        assert cat_bytes.len() > 17u64 && std.bytes.eq(cat_bytes[0u64..17u64], "key.category.jei.")
         ti += 1u32
     }
 
     // Verify all 36 configurable rows (`0..36`) match `JeiConfig.defaults()` verbatim.
     let cfg: JeiConfig = JeiConfig.defaults()
     let cfg_paths: [str; 36] = [
-        "toggle_overlay",
-        "focus_search",
-        "show_recipes",
-        "show_uses",
-        "toggle_bookmark",
-        "history_back",
-        "recipe_forward",
-        "toggle_bookmark_overlay",
-        "previous_page",
-        "next_page",
-        "previous_category",
-        "next_category",
-        "previous_recipe_page",
-        "next_recipe_page",
-        "pause_recipe_cycling",
-        "close_recipe_gui",
-        "toggle_cheat_mode",
-        "toggle_cheat_mode_config_button",
-        "cheat_one_item",
-        "cheat_item_stack",
-        "toggle_edit_mode",
-        "toggle_hide_ingredient",
-        "toggle_wildcard_hide_ingredient",
-        "transfer_recipe_bookmark",
-        "max_transfer_recipe_bookmark",
-        "transfer_recipe_gui",
-        "max_transfer_recipe_gui",
-        "quick_move",
-        "share_to_chat",
-        "clear_search_bar",
-        "previous_search",
-        "next_search",
-        "copy_recipe_id",
+        "toggleOverlay",
+        "focusSearch",
+        "showRecipe",
+        "showUses",
+        "bookmark",
+        "recipeBack",
+        "recipeForward",
+        "toggleBookmarkOverlay",
+        "previousPage",
+        "nextPage",
+        "previousCategory",
+        "nextCategory",
+        "previousRecipePage",
+        "nextRecipePage",
+        "pauseRecipeCycling",
+        "closeRecipeGui",
+        "toggleCheatMode",
+        "toggleCheatModeConfigButton",
+        "cheatOneItem",
+        "cheatItemStack",
+        "toggleEditMode",
+        "toggleHideIngredient",
+        "toggleWildcardHideIngredient",
+        "transferRecipeBookmark",
+        "maxTransferRecipeBookmark",
+        "transferRecipeGui",
+        "maxTransferRecipeGui",
+        "quickMove",
+        "shareToChat",
+        "clearSearchBar",
+        "previousSearch",
+        "nextSearch",
+        "copy.recipe.id",
         "spawn_light_overlay",
         "chunk_boundaries",
         "recipe_tree_dag",
+    ]
+    let cfg_cats: [str; 36] = [
+        "key.category.jei.overlays",
+        "key.category.jei.overlays",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.overlays",
+        "key.category.jei.overlays",
+        "key.category.jei.overlays",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.cheat.mode",
+        "key.category.jei.hover.config.button",
+        "key.category.jei.cheat.mode",
+        "key.category.jei.cheat.mode",
+        "key.category.jei.edit.mode",
+        "key.category.jei.edit.mode",
+        "key.category.jei.edit.mode",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.search",
+        "key.category.jei.search",
+        "key.category.jei.search",
+        "key.category.jei.dev.tools",
+        "key.category.jei.overlays",
+        "key.category.jei.overlays",
+        "key.category.jei.recipe.gui",
     ]
     let seen: [u64; 40] = [0u64; 40]
     let seen_count: u64 = 0u64
@@ -658,55 +709,61 @@ test "jpb_keybinds_match_config_defaults_and_mcnt_clot_determinism" {
         }
         assert kb.context == want_ctx
         assert std.bytes.eq(content.read_str(mcnt, kb.name_off, kb.name_len), "jei:${path}")
-        assert std.bytes.eq(content.read_str(mcnt, kb.category_off, kb.category_len), BIND_CATEGORY)
+        assert std.bytes.eq(content.read_str(mcnt, kb.category_off, kb.category_len), cfg_cats[i])
         assert config_keybind_label(i).len() > 0u64
         i += 1u64
     }
 
     // Spot-check defaults that previously drifted against `config_screen.blood`.
-    let .Some(kb_bm_ov) = content.find_keybind(mcnt, content.id_hash("jei", "toggle_bookmark_overlay")) else {
+    let .Some(kb_bm_ov) = content.find_keybind(mcnt, content.id_hash("jei", "toggleBookmarkOverlay")) else {
         assert false
         return
     }
     assert kb_bm_ov.default_key == marrow.KEY_B.to_u16() && kb_bm_ov.mod_mask == 0u16
-    let .Some(kb_wild) = content.find_keybind(mcnt, content.id_hash("jei", "toggle_wildcard_hide_ingredient")) else {
+    let .Some(kb_wild) = content.find_keybind(mcnt, content.id_hash("jei", "toggleWildcardHideIngredient")) else {
         assert false
         return
     }
     assert kb_wild.default_key == 0u16 && kb_wild.mod_mask == (content.KEYMOD_CTRL | content.KEYMOD_SHIFT)
-    let .Some(kb_clr) = content.find_keybind(mcnt, content.id_hash("jei", "clear_search_bar")) else {
+    let .Some(kb_clr) = content.find_keybind(mcnt, content.id_hash("jei", "clearSearchBar")) else {
         assert false
         return
     }
     assert kb_clr.default_key == 0u16 && kb_clr.mod_mask == 0u16
-    let .Some(kb_max_bm) = content.find_keybind(mcnt, content.id_hash("jei", "max_transfer_recipe_bookmark")) else {
+    let .Some(kb_max_bm) = content.find_keybind(mcnt, content.id_hash("jei", "maxTransferRecipeBookmark")) else {
         assert false
         return
     }
     assert kb_max_bm.default_key == 0u16 && kb_max_bm.mod_mask == content.KEYMOD_SHIFT
-    let .Some(kb_cheat_cfg) = content.find_keybind(mcnt, content.id_hash("jei", "toggle_cheat_mode_config_button")) else {
+    let .Some(kb_cheat_cfg) = content.find_keybind(mcnt, content.id_hash("jei", "toggleCheatModeConfigButton")) else {
         assert false
         return
     }
     assert kb_cheat_cfg.default_key == 0u16 && kb_cheat_cfg.mod_mask == (content.KEYMOD_CTRL | content.KEYMOD_SHIFT)
-    let .Some(kb_cheat_1) = content.find_keybind(mcnt, content.id_hash("jei", "cheat_one_item")) else {
+    let .Some(kb_cheat_1) = content.find_keybind(mcnt, content.id_hash("jei", "cheatOneItem")) else {
         assert false
         return
     }
     assert kb_cheat_1.default_key == 0u16 && kb_cheat_1.mod_mask == 0u16
-    let .Some(kb_cheat_s) = content.find_keybind(mcnt, content.id_hash("jei", "cheat_item_stack")) else {
+    let .Some(kb_cheat_s) = content.find_keybind(mcnt, content.id_hash("jei", "cheatItemStack")) else {
         assert false
         return
     }
     assert kb_cheat_s.default_key == 0u16 && kb_cheat_s.mod_mask == 0u16
-    let .Some(kb_hide) = content.find_keybind(mcnt, content.id_hash("jei", "toggle_hide_ingredient")) else {
+    let .Some(kb_hide) = content.find_keybind(mcnt, content.id_hash("jei", "toggleHideIngredient")) else {
         assert false
         return
     }
     assert kb_hide.default_key == 0u16 && kb_hide.mod_mask == content.KEYMOD_CTRL
 
     // Verify the 4 upstream alternate mouse-only bindings remain registered and distinct.
-    let alt_paths: [str; 4] = ["show_recipe2", "show_uses2", "cheat_one_item2", "cheat_item_stack2"]
+    let alt_paths: [str; 4] = ["showRecipe2", "showUses2", "cheatOneItem2", "cheatItemStack2"]
+    let alt_cats: [str; 4] = [
+        "key.category.jei.mouse.hover",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.cheat.mode",
+        "key.category.jei.cheat.mode",
+    ]
     let alt_keys: [u16; 4] = [
         input.MOUSE_1.to_u16(),
         input.MOUSE_2.to_u16(),
@@ -726,16 +783,498 @@ test "jpb_keybinds_match_config_defaults_and_mcnt_clot_determinism" {
         assert akb.mod_mask == 0u16
         assert akb.context == content.KEYCTX_GUI
         assert std.bytes.eq(content.read_str(mcnt, akb.name_off, akb.name_len), "jei:${ap}")
-        assert std.bytes.eq(content.read_str(mcnt, akb.category_off, akb.category_len), BIND_CATEGORY)
+        assert std.bytes.eq(content.read_str(mcnt, akb.category_off, akb.category_len), alt_cats[ai])
         ai += 1u64
     }
     assert seen_count == JEI_MCNT_KEYBIND_COUNT.to_u64()
     assert content.find_keybind(mcnt, content.id_hash("jei", "nonexistent_keybind")) is .None
 
+    // Legacy snake_case / mismatched upstream paths are no longer emitted.
+    let stale_paths: [str; 6] = [
+        "show_recipes",
+        "show_uses",
+        "toggle_bookmark",
+        "toggle_overlay",
+        "history_back",
+        "copy_recipe_id",
+    ]
+    let si: u64 = 0u64
+    while si < stale_paths.len() {
+        assert content.find_keybind(mcnt, content.id_hash("jei", stale_paths[si])) is .None
+        si += 1u64
+    }
+
+    // Internal `input.KeybindRegistry` and `marrow.Save` IPC constants remain intact.
+    assert BIND_CATEGORY == "JEI"
+    assert BIND_RECIPES == "jei.show_recipes"
+    assert BIND_USES == "jei.show_uses"
+    assert JEI_CFG_SHOW_RECIPES == "jei.show_recipes"
+    assert JEI_CFG_SHOW_USES == "jei.show_uses"
+
     // Verify `jpb_add_cfg_keybind` bounds guard and `jpb_cfg_mods_to_keymod` mask stripping.
     assert jpb_cfg_mods_to_keymod(0xFFu8) == (content.KEYMOD_SHIFT | content.KEYMOD_CTRL | content.KEYMOD_ALT | content.KEYMOD_SUPER)
     let guard_cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
-    jpb_add_cfg_keybind(mut guard_cb, cfg, CONFIG_KEYBIND_COUNT, "out_of_range", content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut guard_cb, cfg, CONFIG_KEYBIND_COUNT, "out_of_range", JPB_CAT_OVERLAYS, content.KEYCTX_GUI)
     let guard_blob: Vec<u8> = content.ContentPackBuilder.finish(move guard_cb)
     assert content.count_of(guard_blob.view_of(), content.TBL_KEYBIND) == 0u32
+}
+
+priv fn jpb_t_bytes_to_str(raw: [u8]) -> str {
+    try {
+        std.text.from_utf8_slice(raw)?
+    } catch {
+        std.Malformed { .. } => {
+            assert false
+            ""
+        },
+    }
+}
+
+priv fn jpb_t_parse_sorted_lang_map(raw: [u8]) -> Map<str, str> {
+    assert jpb_t_is_single_json_object(raw)
+    let out: Map<str, str> = Map.new<str, str>()
+    let it: std.json.Cursor = std.json.Cursor.new(raw)
+    let prev_key: str = ""
+    let has_prev: bool = false
+    while true {
+        let fld_opt: Option<std.json.Field> = try {
+            it.next_field()?
+        } catch {
+            std.json.Bad { .. } => {
+                assert false
+                return out
+            },
+        }
+        let .Some(fld) = fld_opt else { break }
+        let k: str = try {
+            fld.key_str()?
+        } catch {
+            std.json.Bad { .. } => {
+                assert false
+                return out
+            },
+        }
+        let v: str = try {
+            fld.value.as_str()?
+        } catch {
+            std.json.Bad { .. } => {
+                assert false
+                return out
+            },
+        }
+        assert k.len() > 0u64
+        assert v.len() > 0u64
+        if has_prev {
+            assert jpb_t_bytes_lt(prev_key, k)
+        }
+        assert !out.contains(k)
+        prev_key = k.clone()
+        has_prev = true
+        out.insert(move k, move v)
+    }
+    out
+}
+
+priv fn jpb_t_is_valid_id_part(s: str, allow_slash: bool) -> bool {
+    let b: [u8] = s
+    if b.len() == 0u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c: u8 = b[i]
+        let ok: bool = (c >= 'a' && c <= 'z')
+            || (c >= '0' && c <= '9')
+            || c == '_'
+            || c == '-'
+            || c == '.'
+            || (allow_slash && c == '/')
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+// Mirrors `McntDefs.keyMappingName`: `"<ns>:<path>"` -> `"key.<ns>.<path>"` with `'/'` -> `'.'`.
+priv fn jpb_t_key_mapping_name(full_id: [u8]) -> Option<str> {
+    let .Some((ns, path)) = content.split_content_id(full_id) else {
+        return .None
+    }
+    let dotted: str = path.replace("/", ".")
+    .Some("key.${ns}.${dotted}")
+}
+
+// Mirrors `McntDefs.normalizeKeybindCategoryId` and `McntDefs.parseKeybindCategory`
+// on canonical `key.category.<ns>.<path>` strings, returning `.Some(lang_key)` only
+// when both host resolvers agree on the same valid lowercase `Identifier`.
+priv fn jpb_t_canonical_category_lang_key(raw_cat: str) -> Option<str> {
+    let pfx: str = "key.category."
+    if !raw_cat.starts_with(pfx) {
+        return .None
+    }
+    let rest: str = raw_cat[pfx.len()..raw_cat.len()].clone()
+    let dot: u64 = try {
+        rest.find(".")?
+    } catch {
+        NotFound { .. } => return .None,
+    }
+    if dot == 0u64 || dot + 1u64 >= rest.len() {
+        return .None
+    }
+    let ns: str = rest[0u64..dot].clone()
+    let path: str = rest[dot + 1u64..rest.len()].clone()
+    if !jpb_t_is_valid_id_part(ns, false) || !jpb_t_is_valid_id_part(path, true) {
+        return .None
+    }
+    .Some("key.category.${ns}.${path}")
+}
+
+// Exact `key.category.jei.*` (8) and primary `key.jei.*` (40) label keys shipped in
+// upstream `mezz/JustEnoughItems` `80ccd3ea0d95f27da234a6a7fc11299d97bb35e1`
+// `assets/jei/lang/en_us.json` (661 total keys; byte-identical to `jei-assets-fafc91ba.zip`;
+// zero `block.*`, `item.*`, or `itemGroup.*` keys exist upstream).
+priv fn jpb_t_upstream_en_us_label_keys() -> Set<str> {
+    let keys: [str; 48] = [
+        "key.category.jei.cheat.mode",
+        "key.category.jei.dev.tools",
+        "key.category.jei.edit.mode",
+        "key.category.jei.hover.config.button",
+        "key.category.jei.mouse.hover",
+        "key.category.jei.overlays",
+        "key.category.jei.recipe.gui",
+        "key.category.jei.search",
+        "key.jei.bookmark",
+        "key.jei.cheatItemStack",
+        "key.jei.cheatItemStack2",
+        "key.jei.cheatItemStackToInventory",
+        "key.jei.cheatOneItem",
+        "key.jei.cheatOneItem2",
+        "key.jei.cheatOneItemToInventory",
+        "key.jei.clearSearchBar",
+        "key.jei.closeRecipeGui",
+        "key.jei.copy.recipe.id",
+        "key.jei.focusSearch",
+        "key.jei.maxTransferRecipeBookmark",
+        "key.jei.maxTransferRecipeGui",
+        "key.jei.nextCategory",
+        "key.jei.nextPage",
+        "key.jei.nextRecipePage",
+        "key.jei.nextSearch",
+        "key.jei.pauseRecipeCycling",
+        "key.jei.previousCategory",
+        "key.jei.previousPage",
+        "key.jei.previousRecipePage",
+        "key.jei.previousSearch",
+        "key.jei.quickMove",
+        "key.jei.recipeBack",
+        "key.jei.recipeForward",
+        "key.jei.shareToChat",
+        "key.jei.showRecipe",
+        "key.jei.showRecipe2",
+        "key.jei.showUses",
+        "key.jei.showUses2",
+        "key.jei.toggleBookmarkOverlay",
+        "key.jei.toggleCheatMode",
+        "key.jei.toggleCheatModeConfigButton",
+        "key.jei.toggleEditMode",
+        "key.jei.toggleHideIngredient",
+        "key.jei.toggleHideIngredientsWhenNotSearching",
+        "key.jei.toggleOverlay",
+        "key.jei.toggleWildcardHideIngredient",
+        "key.jei.transferRecipeBookmark",
+        "key.jei.transferRecipeGui",
+    ]
+    let s: Set<str> = Set.new<str>()
+    let i: u64 = 0u64
+    while i < keys.len() {
+        let _: bool = s.insert(keys[i].clone())
+        i += 1u64
+    }
+    s
+}
+
+// Counts missing or non-canonical translation keys across `TBL_KEYBIND` (key name
+// and category), `TBL_BLOCK`, `TBL_ITEM` (including `ItemExtras.desc_key` and `MTTP`
+// tooltip lines), and `TBL_CREATIVE_TAB`.
+priv fn jpb_t_count_missing_lang_keys(
+    mcnt: [u8],
+    upstream: Set<str>,
+    overlay: Map<str, str>,
+) -> u64 {
+    let .Ok(view) = content.ContentPackView.open(mcnt) else {
+        return 1u64
+    }
+    let missing: u64 = 0u64
+
+    let kc: u32 = content.count_of(mcnt, content.TBL_KEYBIND)
+    let ki: u32 = 0u32
+    while ki < kc {
+        let .Some(kb) = content.keybind_at(mcnt, ki) else {
+            missing += 1u64
+            ki += 1u32
+            continue
+        }
+        let full: [u8] = content.read_str(mcnt, kb.name_off, kb.name_len)
+        match jpb_t_key_mapping_name(full) {
+            .Some(k) => {
+                if !upstream.contains(k) && !overlay.contains(k) {
+                    missing += 1u64
+                }
+            },
+            .None => {
+                missing += 1u64
+            },
+        }
+        let raw_cat: str = jpb_t_bytes_to_str(content.read_str(mcnt, kb.category_off, kb.category_len))
+        match jpb_t_canonical_category_lang_key(raw_cat) {
+            .Some(ck) => {
+                if !upstream.contains(ck) && !overlay.contains(ck) {
+                    missing += 1u64
+                }
+            },
+            .None => {
+                missing += 1u64
+            },
+        }
+        ki += 1u32
+    }
+
+    let bc: u32 = content.count_of(mcnt, content.TBL_BLOCK)
+    let bi: u32 = 0u32
+    while bi < bc {
+        let .Some(blk) = content.block_at(mcnt, bi) else {
+            missing += 1u64
+            bi += 1u32
+            continue
+        }
+        let full: [u8] = content.read_str(mcnt, blk.name_off, blk.name_len)
+        if content.split_content_id(full) is .Some((ns, path)) {
+            let dotted: str = path.replace("/", ".")
+            let key: str = "block.${ns}.${dotted}"
+            if !upstream.contains(key) && !overlay.contains(key) {
+                missing += 1u64
+            }
+        } else {
+            missing += 1u64
+        }
+        bi += 1u32
+    }
+
+    let ic: u32 = content.count_of(mcnt, content.TBL_ITEM)
+    let ii: u32 = 0u32
+    while ii < ic {
+        let .Some(it) = content.item_at(mcnt, ii) else {
+            missing += 1u64
+            ii += 1u32
+            continue
+        }
+        let full: [u8] = content.read_str(mcnt, it.name_off, it.name_len)
+        if content.split_content_id(full) is .Some((ns, path)) {
+            let dotted: str = path.replace("/", ".")
+            let default_key: str = if it.category == content.ITEM_BLOCK_ITEM {
+                "block.${ns}.${dotted}"
+            } else {
+                "item.${ns}.${dotted}"
+            }
+            let eff_key: str = default_key.clone()
+            if view.item_extras(mcnt, ii) is .Some(ie) {
+                let ex: content.ItemExtras = view.decode_item_extras(mcnt, ie)
+                if !ex.desc_key.is_empty() {
+                    eff_key = ex.desc_key
+                    if it.category == content.ITEM_BLOCK_ITEM && !upstream.contains(default_key) && !overlay.contains(default_key) {
+                        missing += 1u64
+                    }
+                }
+            }
+            if !upstream.contains(eff_key) && !overlay.contains(eff_key) {
+                missing += 1u64
+            }
+        } else {
+            missing += 1u64
+        }
+        if view.item_tooltips(mcnt, ii) is .Some(ts) {
+            let ti: u8 = 0u8
+            while ti < ts.line_count {
+                if view.item_tooltip_at(mcnt, ts, ti) is .Some(ln) {
+                    let tk: str = jpb_t_bytes_to_str(view.read_str(mcnt, ln.key_off, ln.key_len))
+                    if !upstream.contains(tk) && !overlay.contains(tk) {
+                        missing += 1u64
+                    }
+                } else {
+                    missing += 1u64
+                }
+                ti += 1u8
+            }
+        }
+        ii += 1u32
+    }
+
+    let tc: u32 = content.count_of(mcnt, content.TBL_CREATIVE_TAB)
+    let ti: u32 = 0u32
+    while ti < tc {
+        let .Some(ct) = content.creative_tab_at(mcnt, ti) else {
+            missing += 1u64
+            ti += 1u32
+            continue
+        }
+        let title_key: str = jpb_t_bytes_to_str(content.read_str(mcnt, ct.title_off, ct.title_len))
+        if !upstream.contains(title_key) && !overlay.contains(title_key) {
+            missing += 1u64
+        }
+        ti += 1u32
+    }
+
+    missing
+}
+
+test "jpb_lang_overlay_sorted_valid_and_non_shadowing" {
+    let lang_s: str = build_jei_lang_overlay_en_us()
+    let lang_b: [u8] = lang_s
+    assert lang_b.len() > 0u64
+    assert lang_b[lang_b.len() - 1u64] == '\n'
+    let bi: u64 = 0u64
+    while bi < lang_b.len() {
+        assert lang_b[bi] != '\r'
+        bi += 1u64
+    }
+
+    let overlay: Map<str, str> = jpb_t_parse_sorted_lang_map(lang_b)
+    assert overlay.len() == JEI_LANG_OVERLAY_KEY_COUNT.to_u64()
+    assert overlay.lookup("key.jei.chunk_boundaries") == .Some("Toggle Chunk Boundaries")
+    assert overlay.lookup("key.jei.recipe_tree_dag") == .Some("Open Recipe Tree")
+    assert overlay.lookup("key.jei.spawn_light_overlay") == .Some("Toggle Spawn Light Overlay")
+
+    // Compiles cleanly through `text.parse_mc_lang_json` into a valid `MLOC` blob.
+    let mloc: Vec<u8> = text.LocaleBuilder.finish(text.parse_mc_lang_json(lang_s))
+    let mloc_raw: [u8] = mloc.view_of()
+    assert text.verify_mloc(mloc_raw)
+    assert text.locale_count(mloc_raw) == JEI_LANG_OVERLAY_KEY_COUNT
+    assert text.locale_get(mloc_raw, "key.jei.chunk_boundaries") is .Some(v0) && std.bytes.eq(v0, "Toggle Chunk Boundaries")
+    assert text.locale_get(mloc_raw, "key.jei.recipe_tree_dag") is .Some(v1) && std.bytes.eq(v1, "Open Recipe Tree")
+    assert text.locale_get(mloc_raw, "key.jei.spawn_light_overlay") is .Some(v2) && std.bytes.eq(v2, "Toggle Spawn Light Overlay")
+
+    // Embedded in `build_jei_mcnt_clot()` under `jei_marrow` without shadowing `assets/jei/` or `MLOC2`.
+    let clot: Vec<u8> = build_jei_mcnt_clot()
+    let raw: [u8] = clot.view_of()
+    assert pack.lookup_asset(raw, "assets/jei/lang/en_us.json") is .None
+    assert content.clot_localization(raw).len() == 0u64
+    let .Some(embedded) = pack.lookup_asset(raw, JEI_LANG_OVERLAY_PATH) else {
+        assert false
+        return
+    }
+    assert std.bytes.eq(embedded, lang_b)
+}
+
+test "jpb_all_registered_defs_have_translation_keys" {
+    let overlay: Map<str, str> = jpb_t_parse_sorted_lang_map(build_jei_lang_overlay_en_us())
+    let upstream: Set<str> = jpb_t_upstream_en_us_label_keys()
+    assert upstream.len() == 48u64
+
+    // Overlay must stay strictly disjoint from upstream `assets/jei/lang/en_us.json`
+    // (including `.description` and `.context` suffixes under `key.jei.*`).
+    let ov_keys: [str] = overlay.keys_view()
+    let oi: u64 = 0u64
+    while oi < ov_keys.len() {
+        let k: str = ov_keys[oi]
+        assert k.starts_with("key.jei.")
+        assert !k.ends_with(".description") && !k.ends_with(".context")
+        assert !upstream.contains(k)
+        oi += 1u64
+    }
+
+    let blob: Vec<u8> = build_jei_mcnt_blob()
+    let mcnt: [u8] = blob.view_of()
+    assert content.count_of(mcnt, content.TBL_KEYBIND) == 40u32
+    assert content.count_of(mcnt, content.TBL_BLOCK) == 0u32
+    assert content.count_of(mcnt, content.TBL_ITEM) == 0u32
+    assert content.count_of(mcnt, content.TBL_CREATIVE_TAB) == 0u32
+    let tbl: u64 = 0u64
+    while tbl < 16u64 {
+        if tbl != content.TBL_KEYBIND {
+            assert content.count_of(mcnt, tbl) == 0u32
+        }
+        tbl += 1u64
+    }
+
+    // 100% coverage across all registered keybinds, categories, blocks, items, and creative tabs.
+    assert jpb_t_count_missing_lang_keys(mcnt, upstream, overlay) == 0u64
+
+    // Exact split: 37 upstream keybinds + 3 overlay keybinds across all 8 upstream categories.
+    let from_upstream: u64 = 0u64
+    let from_overlay: u64 = 0u64
+    let cats_seen: Set<str> = Set.new<str>()
+    let ki: u32 = 0u32
+    while ki < JEI_MCNT_KEYBIND_COUNT {
+        let .Some(kb) = content.keybind_at(mcnt, ki) else { assert false; return }
+        let .Some(k) = jpb_t_key_mapping_name(content.read_str(mcnt, kb.name_off, kb.name_len)) else {
+            assert false
+            return
+        }
+        if upstream.contains(k) {
+            from_upstream += 1u64
+        } else if overlay.contains(k) {
+            from_overlay += 1u64
+        } else {
+            assert false
+        }
+        let raw_cat: str = jpb_t_bytes_to_str(content.read_str(mcnt, kb.category_off, kb.category_len))
+        let .Some(ck) = jpb_t_canonical_category_lang_key(raw_cat) else { assert false; return }
+        assert upstream.contains(ck)
+        let _: bool = cats_seen.insert(move ck)
+        ki += 1u32
+    }
+    assert from_upstream == 37u64
+    assert from_overlay == 3u64
+    assert cats_seen.len() == 8u64
+
+    // Mixed-case `camelCase` and dotted keybind/category IDs survive strict MCNT pack merging.
+    let empty_cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    let empty_blob: Vec<u8> = content.ContentPackBuilder.finish(move empty_cb)
+    let blobs: Vec<Vec<u8>> = [move blob, move empty_blob]
+    let .Ok(merged) = content.merge_content_packs_strict(blobs.view_of()) else {
+        assert false
+        return
+    }
+    assert content.count_of(merged.view_of(), content.TBL_KEYBIND) == 40u32
+    assert jpb_t_count_missing_lang_keys(merged.view_of(), upstream, overlay) == 0u64
+
+    // Negative check: stale `snake_case` keybind, bare `"JEI"` category, and missing
+    // block/item/creative-tab keys are all flagged by `jpb_t_count_missing_lang_keys`.
+    let bad_cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    content.ContentPackBuilder.add_keybind(
+        mut bad_cb,
+        "jei",
+        "show_uses",
+        "JEI",
+        jpb_keybind_def(input.KEY_U.to_u16(), 0u16, content.KEYCTX_GUI),
+    )
+    content.ContentPackBuilder.add_keybind(
+        mut bad_cb,
+        "jei",
+        "showUses",
+        "key.category.jei.missing",
+        jpb_keybind_def(input.KEY_U.to_u16(), 0u16, content.KEYCTX_GUI),
+    )
+    content.ContentPackBuilder.add_block(mut bad_cb, "jei", "unlocalized_block", jrc_block_def())
+    content.ContentPackBuilder.add_item(mut bad_cb, "jei", "unlocalized_item", jrc_item_def())
+    content.ContentPackBuilder.add_creative_tab(
+        mut bad_cb,
+        "jei",
+        "main",
+        "itemGroup.jei.main",
+        content.CreativeTabDef {
+            id_hash: 0u64,
+            name_off: 0u32,
+            name_len: 0u32,
+            title_off: 0u32,
+            title_len: 0u32,
+            icon_item_id: 0u32,
+            sort_order: 0u16,
+            flags: 0u16,
+        },
+    )
+    let bad_blob: Vec<u8> = content.ContentPackBuilder.finish(move bad_cb)
+    assert jpb_t_count_missing_lang_keys(bad_blob.view_of(), upstream, overlay) == 6u64
 }

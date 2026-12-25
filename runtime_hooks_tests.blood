@@ -855,6 +855,7 @@ test "jei_mcnt_populate_and_build_jei_clot" {
     assert jh_test_verify_digest(raw, 64u64, raw.len())
     assert pack.lookup_asset(raw, JEI_PACK_MCMETA_PATH) is .Some(_)
     assert pack.lookup_asset(raw, JEI_SPRITE_MANIFEST_PATH) is .Some(_)
+    assert pack.lookup_asset(raw, JEI_LANG_OVERLAY_PATH) is .Some(_)
 
     let me: pack.ModEntryView = pack.mod_entry(raw, 0u32)
     assert std.bytes.eq(pack.mod_id_slice(raw, 0u32), "jei")
@@ -899,7 +900,8 @@ test "jei_mcnt_populate_and_build_jei_clot" {
         let co: u64 = std.bytes.load_u32_le(inner, at + 16u64).to_u64()
         let cl: u64 = std.bytes.load_u32_le(inner, at + 20u64).to_u64()
         assert std.hash.xxh64(inner[pool_off + no..pool_off + no + nl], 0u64) == h
-        assert std.bytes.eq(inner[pool_off + co..pool_off + co + cl], "JEI")
+        let cat_bytes: [u8] = inner[pool_off + co..pool_off + co + cl]
+        assert cat_bytes.len() > 17u64 && std.bytes.eq(cat_bytes[0u64..17u64], "key.category.jei.")
         let dk: u16 = std.bytes.load_u16_le(inner, at + 24u64)
         let dm: u16 = std.bytes.load_u16_le(inner, at + 26u64)
         let ctx: u8 = inner[at + 28u64]

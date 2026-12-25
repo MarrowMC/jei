@@ -10,7 +10,10 @@ namespace jei
 //
 // The pack intentionally contains zero PNG textures, zero `.png.mcmeta` files,
 // and zero `assets/jei/` overrides so mounting it alongside
-// `marrow import-assets jei` never shadows real upstream artwork.
+// `marrow import-assets jei` never shadows real upstream artwork or
+// `assets/jei/lang/en_us.json` (including on Marrow 0.3.7). A non-colliding
+// `assets/jei_marrow/lang/en_us.json` overlay supplies English labels only for
+// the 3 custom Marrow NEI-extension keybinds absent from upstream JEI.
 //
 // All private items use the `jpb_` / `JPB_` prefix to avoid sibling
 // collisions inside `namespace jei`.
@@ -20,6 +23,12 @@ pub const JEI_PACK_MCMETA_PATH: str = "pack.mcmeta"
 
 /// VFS path of the JSON sprite preload manifest inside the JEI `.clot` image.
 pub const JEI_SPRITE_MANIFEST_PATH: str = "marrow/jei_sprite_manifest.json"
+
+/// VFS path of the non-shadowing English language overlay for custom Marrow JEI keybinds.
+pub const JEI_LANG_OVERLAY_PATH: str = "assets/jei_marrow/lang/en_us.json"
+
+/// Number of sorted English translation entries emitted in `assets/jei_marrow/lang/en_us.json`.
+pub const JEI_LANG_OVERLAY_KEY_COUNT: u32 = 3u32
 
 /// Marrow mod package version matching `mods/jei/marrow.blood`.
 pub const JEI_COMPANION_MOD_VERSION: str = "0.1.0"
@@ -265,12 +274,41 @@ pub fn jei_expected_sprite_manifest() -> str {
     prim.JsonWriter.finish(move w)
 }
 
-priv fn jpb_add_keybind(mut cb: content.ContentPackBuilder, path: str, default_key: u32, mod_mask: u16, context: u8) {
+// Exact upstream `key.category.jei.*` keys from `mezz/JustEnoughItems` (`80ccd3ea`).
+// Both `McntDefs.normalizeKeybindCategoryId` and `McntDefs.parseKeybindCategory`
+// resolve `key.category.jei.<path>` to the same lowercase `jei:<path>` Identifier.
+priv const JPB_CAT_OVERLAYS: str = "key.category.jei.overlays"
+priv const JPB_CAT_MOUSE_HOVER: str = "key.category.jei.mouse.hover"
+priv const JPB_CAT_SEARCH: str = "key.category.jei.search"
+priv const JPB_CAT_CHEAT_MODE: str = "key.category.jei.cheat.mode"
+priv const JPB_CAT_HOVER_CONFIG: str = "key.category.jei.hover.config.button"
+priv const JPB_CAT_EDIT_MODE: str = "key.category.jei.edit.mode"
+priv const JPB_CAT_RECIPE_GUI: str = "key.category.jei.recipe.gui"
+priv const JPB_CAT_DEV_TOOLS: str = "key.category.jei.dev.tools"
+
+priv const JPB_LANG_OVERLAY_EN_US: str = "{\n  \"key.jei.chunk_boundaries\": \"Toggle Chunk Boundaries\",\n  \"key.jei.recipe_tree_dag\": \"Open Recipe Tree\",\n  \"key.jei.spawn_light_overlay\": \"Toggle Spawn Light Overlay\"\n}\n"
+
+/// Returns the deterministic, sorted, 2-space-indented LF JSON payload for
+/// `assets/jei_marrow/lang/en_us.json`, covering the `JEI_LANG_OVERLAY_KEY_COUNT`
+/// custom Marrow NEI-extension keybinds absent from upstream
+/// `assets/jei/lang/en_us.json` (`mezz/JustEnoughItems` `80ccd3ea`).
+pub fn build_jei_lang_overlay_en_us() -> str {
+    JPB_LANG_OVERLAY_EN_US
+}
+
+priv fn jpb_add_keybind(
+    mut cb: content.ContentPackBuilder,
+    path: str,
+    category: str,
+    default_key: u32,
+    mod_mask: u16,
+    context: u8,
+) {
     content.ContentPackBuilder.add_keybind(
         mut cb,
         JEI_UPSTREAM_MOD_ID,
         path,
-        BIND_CATEGORY,
+        category,
         jpb_keybind_def(default_key.to_u16(), mod_mask, context),
     )
 }
@@ -297,6 +335,7 @@ priv fn jpb_add_cfg_keybind(
     cfg: JeiConfig,
     idx: u64,
     path: str,
+    category: str,
     context: u8,
 ) {
     if idx >= CONFIG_KEYBIND_COUNT {
@@ -305,6 +344,7 @@ priv fn jpb_add_cfg_keybind(
     jpb_add_keybind(
         mut cb,
         path,
+        category,
         cfg.keybind_codes[idx],
         jpb_cfg_mods_to_keymod(cfg.keybind_mods[idx]),
         context,
@@ -313,67 +353,76 @@ priv fn jpb_add_cfg_keybind(
 
 /// Builds the canonical, BLAKE3-256-sealed `MCNT` v1 content blob for JEI declaring all
 /// 40 JEI keybinds (`CONFIG_KEYBIND_COUNT` = 36 configurable rows sourced directly from
-/// `JeiConfig.defaults()` in `mods/jei/config_screen.blood`, preserving the 5 original
-/// Marrow paths plus 3 NEI extensions `F7`, `F9`, `T`, alongside 4 upstream alternate
+/// `JeiConfig.defaults()` in `mods/jei/config_screen.blood`, plus 4 upstream alternate
 /// mouse-only `InternalKeyMappings` entries) via `content.ContentPackBuilder`.
+///
+/// The 37 upstream bindings use exact upstream `key.jei.<path>` suffixes and
+/// `key.category.jei.*` categories (`mezz/JustEnoughItems` `80ccd3ea`) so `en_us` and
+/// non-English upstream resource packs resolve them verbatim. The 3 custom Marrow
+/// NEI-extension bindings (`spawn_light_overlay`, `chunk_boundaries`, `recipe_tree_dag`)
+/// are localized by `assets/jei_marrow/lang/en_us.json`. Internal `lib.blood` `BIND_*`
+/// and `hooks.blood` `JEI_CFG_SHOW_*` identifiers remain unchanged.
 pub fn build_jei_mcnt_blob() -> Vec<u8> {
     let cfg: JeiConfig = JeiConfig.defaults()
     let cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
-    // Core 5 canonical Marrow JEI keybind IDs.
-    jpb_add_cfg_keybind(mut cb, cfg, 2u64, "show_recipes", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 3u64, "show_uses", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 4u64, "toggle_bookmark", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 0u64, "toggle_overlay", content.KEYCTX_ANY)
-    jpb_add_cfg_keybind(mut cb, cfg, 5u64, "history_back", content.KEYCTX_GUI)
+    // Core 5 JEI keybind IDs (aligned with upstream `key.jei.*` names).
+    jpb_add_cfg_keybind(mut cb, cfg, 2u64, "showRecipe", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 3u64, "showUses", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 4u64, "bookmark", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 0u64, "toggleOverlay", JPB_CAT_OVERLAYS, content.KEYCTX_ANY)
+    jpb_add_cfg_keybind(mut cb, cfg, 5u64, "recipeBack", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
     // Search and overlay navigation.
-    jpb_add_cfg_keybind(mut cb, cfg, 1u64, "focus_search", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 8u64, "previous_page", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 9u64, "next_page", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 7u64, "toggle_bookmark_overlay", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 29u64, "clear_search_bar", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 30u64, "previous_search", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 31u64, "next_search", content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 1u64, "focusSearch", JPB_CAT_OVERLAYS, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 8u64, "previousPage", JPB_CAT_OVERLAYS, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 9u64, "nextPage", JPB_CAT_OVERLAYS, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 7u64, "toggleBookmarkOverlay", JPB_CAT_OVERLAYS, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 29u64, "clearSearchBar", JPB_CAT_SEARCH, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 30u64, "previousSearch", JPB_CAT_SEARCH, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 31u64, "nextSearch", JPB_CAT_SEARCH, content.KEYCTX_GUI)
     // RecipesGui history, category, page, and cycling navigation.
-    jpb_add_cfg_keybind(mut cb, cfg, 6u64, "recipe_forward", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 10u64, "previous_category", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 11u64, "next_category", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 12u64, "previous_recipe_page", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 13u64, "next_recipe_page", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 14u64, "pause_recipe_cycling", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 15u64, "close_recipe_gui", content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 6u64, "recipeForward", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 10u64, "previousCategory", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 11u64, "nextCategory", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 12u64, "previousRecipePage", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 13u64, "nextRecipePage", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 14u64, "pauseRecipeCycling", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 15u64, "closeRecipeGui", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
     // Alternate recipe/uses mouse bindings (not in the 36-row keyboard config table).
-    jpb_add_keybind(mut cb, "show_recipe2", input.MOUSE_1, 0u16, content.KEYCTX_GUI)
-    jpb_add_keybind(mut cb, "show_uses2", input.MOUSE_2, 0u16, content.KEYCTX_GUI)
+    jpb_add_keybind(mut cb, "showRecipe2", JPB_CAT_MOUSE_HOVER, input.MOUSE_1, 0u16, content.KEYCTX_GUI)
+    jpb_add_keybind(mut cb, "showUses2", JPB_CAT_MOUSE_HOVER, input.MOUSE_2, 0u16, content.KEYCTX_GUI)
     // Cheat mode bindings (plus 2 alternate mouse-only bindings).
-    jpb_add_cfg_keybind(mut cb, cfg, 16u64, "toggle_cheat_mode", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 17u64, "toggle_cheat_mode_config_button", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 18u64, "cheat_one_item", content.KEYCTX_GUI)
-    jpb_add_keybind(mut cb, "cheat_one_item2", input.MOUSE_2, 0u16, content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 19u64, "cheat_item_stack", content.KEYCTX_GUI)
-    jpb_add_keybind(mut cb, "cheat_item_stack2", input.MOUSE_3, 0u16, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 16u64, "toggleCheatMode", JPB_CAT_CHEAT_MODE, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 17u64, "toggleCheatModeConfigButton", JPB_CAT_HOVER_CONFIG, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 18u64, "cheatOneItem", JPB_CAT_CHEAT_MODE, content.KEYCTX_GUI)
+    jpb_add_keybind(mut cb, "cheatOneItem2", JPB_CAT_CHEAT_MODE, input.MOUSE_2, 0u16, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 19u64, "cheatItemStack", JPB_CAT_CHEAT_MODE, content.KEYCTX_GUI)
+    jpb_add_keybind(mut cb, "cheatItemStack2", JPB_CAT_CHEAT_MODE, input.MOUSE_3, 0u16, content.KEYCTX_GUI)
     // Edit and hide mode bindings.
-    jpb_add_cfg_keybind(mut cb, cfg, 20u64, "toggle_edit_mode", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 21u64, "toggle_hide_ingredient", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 22u64, "toggle_wildcard_hide_ingredient", content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 20u64, "toggleEditMode", JPB_CAT_EDIT_MODE, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 21u64, "toggleHideIngredient", JPB_CAT_EDIT_MODE, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 22u64, "toggleWildcardHideIngredient", JPB_CAT_EDIT_MODE, content.KEYCTX_GUI)
     // Recipe transfer, quick move, chat share, and recipe ID copy.
-    jpb_add_cfg_keybind(mut cb, cfg, 23u64, "transfer_recipe_bookmark", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 24u64, "max_transfer_recipe_bookmark", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 25u64, "transfer_recipe_gui", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 26u64, "max_transfer_recipe_gui", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 27u64, "quick_move", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 28u64, "share_to_chat", content.KEYCTX_GUI)
-    jpb_add_cfg_keybind(mut cb, cfg, 32u64, "copy_recipe_id", content.KEYCTX_GUI)
-    // Marrow NEI overlay extensions.
-    jpb_add_cfg_keybind(mut cb, cfg, 33u64, "spawn_light_overlay", content.KEYCTX_INGAME)
-    jpb_add_cfg_keybind(mut cb, cfg, 34u64, "chunk_boundaries", content.KEYCTX_INGAME)
-    jpb_add_cfg_keybind(mut cb, cfg, 35u64, "recipe_tree_dag", content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 23u64, "transferRecipeBookmark", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 24u64, "maxTransferRecipeBookmark", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 25u64, "transferRecipeGui", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 26u64, "maxTransferRecipeGui", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 27u64, "quickMove", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 28u64, "shareToChat", JPB_CAT_MOUSE_HOVER, content.KEYCTX_GUI)
+    jpb_add_cfg_keybind(mut cb, cfg, 32u64, "copy.recipe.id", JPB_CAT_DEV_TOOLS, content.KEYCTX_GUI)
+    // Marrow NEI overlay extensions (localized via `assets/jei_marrow/lang/en_us.json`).
+    jpb_add_cfg_keybind(mut cb, cfg, 33u64, "spawn_light_overlay", JPB_CAT_OVERLAYS, content.KEYCTX_INGAME)
+    jpb_add_cfg_keybind(mut cb, cfg, 34u64, "chunk_boundaries", JPB_CAT_OVERLAYS, content.KEYCTX_INGAME)
+    jpb_add_cfg_keybind(mut cb, cfg, 35u64, "recipe_tree_dag", JPB_CAT_RECIPE_GUI, content.KEYCTX_GUI)
     content.ContentPackBuilder.finish(move cb)
 }
 
 /// Builds the single canonical, deterministic, BLAKE3-256-sealed JEI `.clot` image via
 /// `pack.ClotBuilder` containing:
 /// - `SECT_MOD_TABLE`, `SECT_TOPO_ORDER`, and `SECT_CAP_BITMAP` matching `mods/jei/marrow.blood`,
-/// - `pack.mcmeta` and `marrow/jei_sprite_manifest.json` in `SECT_ASSET_VFS` (zero PNGs),
+/// - `pack.mcmeta`, `marrow/jei_sprite_manifest.json`, and the non-shadowing
+///   `assets/jei_marrow/lang/en_us.json` overlay in `SECT_ASSET_VFS` (zero PNGs and zero
+///   `assets/jei/` overrides; `SECT_LOCALIZATION` stays empty so direct mounts do not
+///   shadow upstream `MLOC2`, while `marrow fuse` compiles the overlay into `MLOC2`),
 /// - the signed `MCNT` v1 blob with all 40 JEI keybinds in `SECT_CONTENT_DEFS`.
 pub fn build_jei_clot() -> Vec<u8> {
     let b: pack.ClotBuilder = pack.ClotBuilder.new()
@@ -389,8 +438,10 @@ pub fn build_jei_clot() -> Vec<u8> {
     pack.ClotBuilder.set_topo_order(mut b, topo)
     let mcmeta: str = jei_pack_mcmeta_json()
     let manifest: str = jei_expected_sprite_manifest()
+    let lang_overlay: str = build_jei_lang_overlay_en_us()
     pack.ClotBuilder.add_asset(mut b, JEI_PACK_MCMETA_PATH, mcmeta)
     pack.ClotBuilder.add_asset(mut b, JEI_SPRITE_MANIFEST_PATH, manifest)
+    pack.ClotBuilder.add_asset(mut b, JEI_LANG_OVERLAY_PATH, lang_overlay)
     let mcnt: Vec<u8> = build_jei_mcnt_blob()
     pack.ClotBuilder.set_section_bytes(mut b, pack.SECT_CONTENT_DEFS, JEI_MCNT_KEYBIND_COUNT, mcnt.view_of())
     pack.ClotBuilder.finish(move b)
