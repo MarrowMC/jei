@@ -22,7 +22,7 @@ priv fn jlp_t_tap_key(
     sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     code: u32,
     mods: u8,
-) needs { marrow.Core, marrow.Ui, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     jlp_t_set_mods(sim, mods)
     marrow.sim_set_key(sim, code, true)
     if code == marrow.KEY_ESCAPE {
@@ -1441,28 +1441,9 @@ test "jlp_t_stock_resolves_local_player_beyond_64_entry_list" {
 
 priv layer JlpDenyClipboardCore(
     s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
-): marrow.Core {
-    fn tick() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.tick() } }
-    fn dt() -> f32 { provide { marrow.SimHost(s) } { marrow.Core.dt() } }
-    fn wall_time_ns() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.wall_time_ns() } }
-    fn mc_code() -> u32 { provide { marrow.SimHost(s) } { marrow.Core.mc_code() } }
-    fn host_caps_mask() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.host_caps_mask() } }
-    fn log(level: marrow.LogLevel, msg: str) { provide { marrow.SimHost(s) } { marrow.Core.log(level, msg) } }
-    fn mod_meta(slot: u32) -> marrow.ModInfo { provide { marrow.SimHost(s) } { marrow.Core.mod_meta(slot) } }
-    fn rng_seed() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.rng_seed() } }
-    fn cfg_get_str(key: str, default_val: str) -> str { provide { marrow.SimHost(s) } { marrow.Core.cfg_get_str(key, default_val) } }
-    fn state_handle_get() -> u64 { provide { marrow.SimHost(s) } { marrow.Core.state_handle_get() } }
-    fn state_handle_set(handle: u64) { provide { marrow.SimHost(s) } { marrow.Core.state_handle_set(handle) } }
-    fn event_context() -> marrow.EventContext { provide { marrow.SimHost(s) } { marrow.Core.event_context() } }
-    fn gui_screen_open() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_open() } }
-    fn gui_screen_id() -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_id() } }
-    fn camera_pose() -> marrow.CameraPose { provide { marrow.SimHost(s) } { marrow.Gpu.camera_pose() } }
-    fn command_text() -> str { provide { marrow.SimHost(s) } { marrow.Core.command_text() } }
-    fn cancel_event() { provide { marrow.SimHost(s) } { marrow.Core.cancel_event() } }
-    fn combat_info() -> marrow.CombatEventInfo { provide { marrow.SimHost(s) } { marrow.Core.combat_info() } }
+): marrow.Ui needs { marrow.Ui } {
     fn set_clipboard(_text: str) -> bool { false }
-    fn send_chat(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.send_chat(text) } }
-    fn suppress_vanilla_drops() { provide { marrow.SimHost(s) } { marrow.Core.suppress_vanilla_drops() } }
+    ..
 }
 
 test "jlp_t_escape_input_hook_tap_cancel_and_order" {

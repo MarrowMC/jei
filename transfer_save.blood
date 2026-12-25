@@ -2991,7 +2991,8 @@ pub fn decode_jei_scoped_state_tlv(raw: [u8]) -> JeiScopedSavedState fails { sav
         } else if f.tag == JTS_TLV_TAG_BOOKMARK_ADD_FRONT {
             bookmark_add_front = save.SaveReader.read_bool(r, f) ?? false
         } else if f.tag == JTS_TLV_TAG_SEARCH_HISTORY {
-            if save.SaveReader.read_nested(r, f) is .Some(sr) {
+            if save.SaveReader.read_nested(r, f) is .Some(sr_in) {
+                let sr = sr_in
                 loop {
                     let .Some(sf) = save.SaveReader.next_field(mut sr) else { break }
                     if sf.tag == 1u16 && search_history.len() < JTS_MAX_SEARCH_HISTORY_SAVED {
@@ -3002,11 +3003,13 @@ pub fn decode_jei_scoped_state_tlv(raw: [u8]) -> JeiScopedSavedState fails { sav
                 }
             }
         } else if f.tag == JTS_TLV_TAG_CONFIG_ENTRIES {
-            if save.SaveReader.read_nested(r, f) is .Some(cr) {
+            if save.SaveReader.read_nested(r, f) is .Some(cr_in) {
+                let cr = cr_in
                 loop {
                     let .Some(cf) = save.SaveReader.next_field(mut cr) else { break }
                     if cf.tag == 1u16 && config_entries.len() < JTS_MAX_CONFIG_ENTRIES_SAVED {
-                        if save.SaveReader.read_nested(cr, cf) is .Some(er) {
+                        if save.SaveReader.read_nested(cr, cf) is .Some(er_in) {
+                            let er = er_in
                             let ck: str = ""
                             let cv: str = ""
                             let has_k: bool = false
