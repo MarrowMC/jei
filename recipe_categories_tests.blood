@@ -219,6 +219,44 @@ test "jcatt_builtin_43_categories_exact_xxh64_hashes_and_aliases" {
     assert prc_lay.in_fluid_tanks == 1u8 && prc_lay.in_chem_tanks == 1u8 && prc_lay.out_chem_tanks == 1u8
 }
 
+test "jcatt_unknown_category_takes_name_and_icon_of_its_machine" {
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let k_log: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "oak_log", "Oak Log")
+    let k_plank: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "oak_planks", "Oak Planks")
+    let k_saw: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "timber", "sawmill", "Steam Sawmill")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_FLUID, "timber", "resin", "Resin")
+
+    let h_none: u64 = recipe_type_hash("timber:drying")
+    let h_fluid: u64 = recipe_type_hash("timber:resin")
+    let ins: [craft.Ingredient; 1] = [craft.Ingredient.item(k_log, 1i64)]
+    let outs: [craft.Output; 1] = [craft.Output.guaranteed(k_plank, 6i64)]
+    let rb: craft.MrcpBuilder = craft.MrcpBuilder.new()
+    let _: u32 = craft.MrcpBuilder.add_recipe(mut rb, 1u32, craft.MRCP_TYPE_CUSTOM, 0u32, 0u32, 0i64, 0i16, 0u32, k_saw, ins, outs, "")
+    let _: u32 = craft.MrcpBuilder.add_recipe(mut rb, 2u32, craft.MRCP_TYPE_CUSTOM, 0u32, 0u32, 0i64, 0i16, 0u32, k_saw, ins, outs, "timber:sawmill/oak")
+    let _: u32 = craft.MrcpBuilder.add_recipe(mut rb, 3u32, craft.MRCP_TYPE_CUSTOM, 0u32, 0u32, 0i64, 0i16, 0u32, h_none, ins, outs, "")
+    let _: u32 = craft.MrcpBuilder.add_recipe(mut rb, 4u32, craft.MRCP_TYPE_CUSTOM, 0u32, 0u32, 0i64, 0i16, 0u32, h_fluid, ins, outs, "")
+    let raw: Vec<u8> = craft.MrcpBuilder.finish(move rb)
+    assert jei_load_mrcp(mut st, raw.view_of()) is .Ok(4u32)
+
+    let .Some(si) = RecipeCategoryRegistry.lookup_index(st.categories, k_saw) else { assert false; return }
+    assert st.categories.specs[si.to_u64()].title == "Steam Sawmill"
+    assert st.categories.specs[si.to_u64()].short_label == "SS"
+    assert st.categories.layouts[si.to_u64()].icon_key == k_saw
+    assert RecipeCategoryRegistry.catalysts_for_category(st.categories, k_saw) == [k_saw]
+
+    // Without a block or item of that id nothing changes, and a fluid is no machine.
+    for h in [h_none, h_fluid] {
+        let .Some(ci) = RecipeCategoryRegistry.lookup_index(st.categories, h) else { assert false; return }
+        assert st.categories.specs[ci.to_u64()].title.starts_with("Machine #")
+        assert st.categories.layouts[ci.to_u64()].icon_key == 0u64
+    }
+
+    // The machine now also opens its recipes, as every catalyst does.
+    assert jei_open_uses_for(mut st, k_saw)
+    assert st.recipe_modal.category_tabs.len() == 1u64
+    assert st.recipe_modal.category_tabs[0u64].title == "Steam Sawmill"
+}
+
 test "jcatt_unknown_mod_fallback_category_and_auto_layout_from_mrcp" {
     let st: JeiRuntimeState = JeiRuntimeState.new()
     let k_iron: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "iron_ingot", "Iron Ingot")
