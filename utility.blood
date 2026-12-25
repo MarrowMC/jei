@@ -613,6 +613,18 @@ pub const UTILITY_HOTBAR_SLOTS: u8 = 9u8
 /// Number of standard player inventory slots scanned by `GiveMode.Inventory` (`9` hotbar + `27` main).
 pub const UTILITY_PLAYER_INV_SLOTS: u16 = 36u16
 
+/// Player slot index holding the cursor-carried stack in `WorldRead.player_slot_get` and `player_item_details`.
+pub const UTILITY_PLAYER_CARRIED_SLOT: u16 = 41u16
+
+/// Total mirrored player slots (`0..=40` inventory/armor/offhand + `41` cursor-carried).
+pub const UTILITY_PLAYER_TOTAL_SLOTS: u16 = 42u16
+
+/// Hard vanilla upper bound on per-slot item stack size (`1..=99`).
+pub const UTILITY_MAX_STACK_HARD: u8 = 99u8
+
+/// Reserved invalid component-intern `meta_id` sentinel (`0xFFFF_FFFF`).
+pub const UTILITY_META_ID_INVALID: u32 = 0xFFFF_FFFFu32
+
 /// Little-endian header magic for extended cheat-give packets (`"JUT2"`).
 pub const UTILITY_GIVE_EX_MAGIC: u32 = 0x4A555432u32
 
@@ -761,9 +773,31 @@ pub fn CheatGiveRequest.with_subtype(req: CheatGiveRequest, kind: u8, meta_id: u
     }
 }
 
-/// Returns a copy of `req` with `count` clamped to `[1, max_stack]` (treating `max_stack == 0` as `64`).
+priv fn ut_clamp_max_stack_i64(raw: i64) -> i64 {
+    let hard: i64 = UTILITY_MAX_STACK_HARD.to_i64()
+    if raw < 1i64 {
+        1i64
+    } else if raw > hard {
+        hard
+    } else {
+        raw
+    }
+}
+
+priv fn ut_is_valid_wire_kind(kind: u8) -> bool {
+    kind == content.RES_KIND_ITEM
+        || kind == content.RES_KIND_BLOCK
+        || kind == content.RES_KIND_FLUID
+        || kind == content.RES_KIND_CHEMICAL
+}
+
+priv fn ut_is_item_give_kind(kind: u8) -> bool {
+    kind == content.RES_KIND_ITEM || kind == content.RES_KIND_BLOCK
+}
+
+/// Returns a copy of `req` with `count` clamped to `[1, max_stack]` (treating `max_stack == 0` as `64`, capped at `UTILITY_MAX_STACK_HARD`).
 pub fn CheatGiveRequest.clamped(req: CheatGiveRequest, max_stack: u8) -> CheatGiveRequest {
-    let lim: i64 = if max_stack == 0u8 { INV_SAVE_DEFAULT_LIMIT } else { max_stack.to_i64() }
+    let lim: i64 = if max_stack == 0u8 { INV_SAVE_DEFAULT_LIMIT } else { ut_clamp_max_stack_i64(max_stack.to_i64()) }
     let next_count: i64 = if req.count < 1i64 {
         1i64
     } else if req.count > lim {
@@ -780,9 +814,14 @@ pub fn CheatGiveRequest.clamped(req: CheatGiveRequest, max_stack: u8) -> CheatGi
     }
 }
 
-/// Returns `true` when `req` carries a non-zero key, count in `1..=JEI_MAX_GIVE_COUNT`, and in-range hotbar slot.
+/// Returns `true` when `req` carries a non-zero key, known ingredient `kind`,
+/// non-sentinel `meta_id`, count in `1..=JEI_MAX_GIVE_COUNT`, and in-range hotbar slot.
 pub fn CheatGiveRequest.is_valid(req: CheatGiveRequest) -> bool {
-    if req.key == 0u64 || !ut_is_valid_give_count(req.count) {
+    if req.key == 0u64
+        || !ut_is_valid_give_count(req.count)
+        || !ut_is_valid_wire_kind(req.kind)
+        || req.meta_id == UTILITY_META_ID_INVALID
+    {
         return false
     }
     match req.target {
@@ -817,7 +856,12 @@ pub fn cheat_hotbar_give_request(
     max_stack: u8,
     flags: CheatHotbarFlags,
 ) -> Option<CheatGiveRequest> {
-    if !flags.cheat_enabled || !flags.hotbar_hotkeys_enabled || hovered_key == 0u64 {
+    if !flags.cheat_enabled
+        || !flags.hotbar_hotkeys_enabled
+        || hovered_key == 0u64
+        || !ut_is_valid_wire_kind(hovered_kind)
+        || hovered_meta_id == UTILITY_META_ID_INVALID
+    {
         return .None
     }
     let .Some(slot) = hotbar_slot_from_key(key_code) else {
@@ -879,7 +923,8 @@ pub fn encode_cheat_give_packet(req: CheatGiveRequest) -> [u8; 32] {
 /// Decodes a fixed 32-byte `"JUT2"` extended cheat-give packet.
 ///
 /// Returns `.None` on wrong length, bad magic/version, non-zero reserved bytes,
-/// unknown target tag, out-of-range hotbar slot, zero key, or count outside `1..=JEI_MAX_GIVE_COUNT`
+/// unknown target tag, out-of-range hotbar slot, unsupported ingredient `kind`,
+/// `UTILITY_META_ID_INVALID`, zero key, or count outside `1..=JEI_MAX_GIVE_COUNT`
 /// across the full signed 64-bit wire value.
 pub fn decode_cheat_give_packet(raw: [u8]) -> Option<CheatGiveRequest> {
     if raw.len() != UTILITY_GIVE_EX_BYTES {
@@ -918,7 +963,11 @@ pub fn decode_cheat_give_packet(raw: [u8]) -> Option<CheatGiveRequest> {
     let meta_id: u32 = std.bytes.load_u32_le(raw, 12u64)
     let key: u64 = std.bytes.load_u64_le(raw, 16u64)
     let count: i64 = std.bytes.load_u64_le(raw, 24u64).to_i64()
-    if key == 0u64 || !ut_is_valid_give_count(count) {
+    if key == 0u64
+        || !ut_is_valid_give_count(count)
+        || !ut_is_valid_wire_kind(kind)
+        || meta_id == UTILITY_META_ID_INVALID
+    {
         return .None
     }
     .Some(CheatGiveRequest { kind, key, meta_id, count, target })
@@ -1089,19 +1138,20 @@ pub fn check_cheat_permission(caller: CheatCallerContext, policy: ServerCheatPol
     }
 }
 
-/// Validates both authorization and payload parameters for `req`.
+/// Validates both authorization and item-give payload parameters for `req`.
+/// Rejects non-item ingredient kinds (such as fluids and chemicals) and `UTILITY_META_ID_INVALID`.
 pub fn validate_cheat_give(
     req: CheatGiveRequest,
     caller: CheatCallerContext,
     policy: ServerCheatPolicy,
 ) -> CheatDenyReason {
-    if !CheatGiveRequest.is_valid(req) {
+    if !CheatGiveRequest.is_valid(req) || !ut_is_item_give_kind(req.kind) {
         return .InvalidRequest
     }
     check_cheat_permission(caller, policy)
 }
 
-/// Decodes and validates a raw 32-byte `"JUT2"` packet on the server.
+/// Decodes and validates a raw 32-byte `"JUT2"` item-give packet on the server.
 pub fn validate_cheat_give_packet(
     raw: [u8],
     caller: CheatCallerContext,
@@ -1111,7 +1161,7 @@ pub fn validate_cheat_give_packet(
     match parsed {
         .None => (UTILITY_STATUS_BAD_REQUEST, .None, .InvalidRequest),
         .Some(req) => {
-            let reason: CheatDenyReason = check_cheat_permission(caller, policy)
+            let reason: CheatDenyReason = validate_cheat_give(req, caller, policy)
             if reason == .None {
                 (UTILITY_STATUS_OK, .Some(req), .None)
             } else {
@@ -1235,11 +1285,57 @@ pub fn render_delete_item_overlay_sdk(
     marrow.Ui.tooltip("jei.cheat.delete.tip", UTILITY_DELETE_ITEM_TOOLTIP)
 }
 
-/// Executes an authorized `CheatGiveRequest` against `player_id` via SDK v2 world services.
+priv fn ut_resolve_give_max_stack(
+    player_id: u32,
+    key_bits: u64,
+    meta_id: u32,
+    hint_max_stack: u8,
+) -> i64 needs { marrow.WorldRead } {
+    let s: u16 = 0u16
+    while s < UTILITY_PLAYER_TOTAL_SLOTS {
+        let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, s)
+        if !marrow.stack_handle_is_empty(cur)
+            && cur.key.bits == key_bits
+            && (cur.aux_val & 0xFFFF_FFFFu64).to_u32() == meta_id
+        {
+            if marrow.WorldRead.player_item_details(player_id, s) is .Some(det) {
+                if det.max_stack > 0u32 {
+                    return ut_clamp_max_stack_i64(det.max_stack.to_i64())
+                }
+            }
+        }
+        s += 1u16
+    }
+    if hint_max_stack > 0u8 {
+        ut_clamp_max_stack_i64(hint_max_stack.to_i64())
+    } else {
+        INV_SAVE_DEFAULT_LIMIT
+    }
+}
+
+priv fn ut_rollback_player_slots(
+    player_id: u32,
+    snap: [marrow.StackHandle; 36],
+    written: [bool; 36],
+) needs { marrow.WorldWrite } {
+    let s: u16 = 0u16
+    while s < UTILITY_PLAYER_INV_SLOTS {
+        let su: u64 = s.to_u64()
+        if written[su] {
+            let _: bool = marrow.WorldWrite.set_player_slot(player_id, s, snap[su])
+        }
+        s += 1u16
+    }
+}
+
+/// Executes an authorized item `CheatGiveRequest` against `player_id` via SDK v2 world services.
 ///
-/// `MousePickup` writes the cursor stack with `WorldWrite.set_carried`; `HotbarSlot(slot)`
-/// writes slot `0..=8`; `Inventory` merges into the first matching slot (up to `max_stack`)
-/// or places into the first empty slot across `0..36`.
+/// Resolves the effective per-slot stack limit (`1..=99`) from matching
+/// `WorldRead.player_item_details` entries first, then `max_stack` (defaulting `0` to `64`).
+/// `MousePickup` and `HotbarSlot(slot)` require an empty destination and `req.count <= limit`
+/// (never overwriting existing stacks or truncating). `Inventory` distributes the full
+/// `req.count` across matching partial stacks and empty slots in `0..36`, rejecting without
+/// mutation when capacity is insufficient and rolling back on any `set_player_slot` failure.
 pub fn apply_cheat_give(
     player_id: u32,
     req: CheatGiveRequest,
@@ -1251,50 +1347,104 @@ pub fn apply_cheat_give(
     if reason != .None {
         return reason
     }
-    let lim: i64 = if max_stack == 0u8 { INV_SAVE_DEFAULT_LIMIT } else { max_stack.to_i64() }
-    let grant: i64 = if req.count > lim { lim } else { req.count }
+    let lim: i64 = ut_resolve_give_max_stack(player_id, req.key, req.meta_id, max_stack)
     let rk: resource.ResourceKey = resource.key_from_bits(req.key)
-    let stack: marrow.StackHandle = marrow.StackHandle {
-        key: rk
-        amount: grant
-        aux_val: req.meta_id.to_u64()
-    }
+    let aux: u64 = req.meta_id.to_u64()
     match req.target {
         .MousePickup => {
-            let _: bool = marrow.WorldWrite.set_carried(player_id, stack)
+            if req.count > lim {
+                return .InvalidRequest
+            }
+            let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, UTILITY_PLAYER_CARRIED_SLOT)
+            if !marrow.stack_handle_is_empty(cur) {
+                return .InvalidRequest
+            }
+            let stack: marrow.StackHandle = marrow.StackHandle { key: rk, amount: req.count, aux_val: aux }
+            if !marrow.WorldWrite.set_carried(player_id, stack) {
+                return .InvalidRequest
+            }
         },
         .HotbarSlot(slot) => {
-            let _: bool = marrow.WorldWrite.set_player_slot(player_id, slot.to_u16(), stack)
+            if req.count > lim {
+                return .InvalidRequest
+            }
+            let su: u16 = slot.to_u16()
+            let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, su)
+            if !marrow.stack_handle_is_empty(cur) {
+                return .InvalidRequest
+            }
+            let stack: marrow.StackHandle = marrow.StackHandle { key: rk, amount: req.count, aux_val: aux }
+            if !marrow.WorldWrite.set_player_slot(player_id, su, stack) {
+                return .InvalidRequest
+            }
         },
         .Inventory => {
-            let rem: i64 = grant
-            let first_empty: i32 = -1i32
+            let empty_sh: marrow.StackHandle = marrow.stack_handle_empty()
+            let snap: [marrow.StackHandle; 36] = [empty_sh; 36]
+            let written: [bool; 36] = [false; 36]
+            let avail: i64 = 0i64
             let s: u16 = 0u16
-            while s < UTILITY_PLAYER_INV_SLOTS && rem > 0i64 {
+            while s < UTILITY_PLAYER_INV_SLOTS {
                 let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, s)
+                snap[s.to_u64()] = cur
                 if marrow.stack_handle_is_empty(cur) {
-                    if first_empty < 0i32 {
-                        first_empty = s.to_i32()
-                    }
-                } else if cur.key.bits == rk.bits && cur.aux_val == stack.aux_val && cur.amount >= 0i64 && cur.amount < lim {
+                    avail += lim
+                } else if cur.key.bits == rk.bits && cur.aux_val == aux && cur.amount >= 0i64 && cur.amount < lim {
+                    avail += lim - cur.amount
+                }
+                s += 1u16
+            }
+            if avail < req.count {
+                return .InvalidRequest
+            }
+            let rem: i64 = req.count
+            let ms: u16 = 0u16
+            while ms < UTILITY_PLAYER_INV_SLOTS && rem > 0i64 {
+                let msu: u64 = ms.to_u64()
+                let cur: marrow.StackHandle = snap[msu]
+                if !marrow.stack_handle_is_empty(cur)
+                    && cur.key.bits == rk.bits
+                    && cur.aux_val == aux
+                    && cur.amount >= 0i64
+                    && cur.amount < lim
+                {
                     let add: i64 = min_i64(rem, lim - cur.amount)
                     let updated: marrow.StackHandle = marrow.StackHandle {
                         key: cur.key
                         amount: cur.amount + add
                         aux_val: cur.aux_val
                     }
-                    let _: bool = marrow.WorldWrite.set_player_slot(player_id, s, updated)
+                    if !marrow.WorldWrite.set_player_slot(player_id, ms, updated) {
+                        ut_rollback_player_slots(player_id, snap, written)
+                        return .InvalidRequest
+                    }
+                    written[msu] = true
                     rem -= add
                 }
-                s += 1u16
+                ms += 1u16
             }
-            if rem > 0i64 && first_empty >= 0i32 {
-                let placed: marrow.StackHandle = marrow.StackHandle {
-                    key: rk
-                    amount: rem
-                    aux_val: stack.aux_val
+            let es: u16 = 0u16
+            while es < UTILITY_PLAYER_INV_SLOTS && rem > 0i64 {
+                let esu: u64 = es.to_u64()
+                if marrow.stack_handle_is_empty(snap[esu]) {
+                    let add: i64 = min_i64(rem, lim)
+                    let placed: marrow.StackHandle = marrow.StackHandle {
+                        key: rk
+                        amount: add
+                        aux_val: aux
+                    }
+                    if !marrow.WorldWrite.set_player_slot(player_id, es, placed) {
+                        ut_rollback_player_slots(player_id, snap, written)
+                        return .InvalidRequest
+                    }
+                    written[esu] = true
+                    rem -= add
                 }
-                let _: bool = marrow.WorldWrite.set_player_slot(player_id, first_empty.to_u16(), placed)
+                es += 1u16
+            }
+            if rem > 0i64 {
+                ut_rollback_player_slots(player_id, snap, written)
+                return .InvalidRequest
             }
         },
     }
@@ -1311,7 +1461,9 @@ pub fn apply_delete_carried(
     if reason != .None {
         return reason
     }
-    let _: bool = marrow.WorldWrite.set_carried(player_id, marrow.stack_handle_empty())
+    if !marrow.WorldWrite.set_carried(player_id, marrow.stack_handle_empty()) {
+        return .InvalidRequest
+    }
     .None
 }
 

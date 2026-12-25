@@ -280,6 +280,10 @@ test "jei_hw_net_c2s_executes_transfer_v2_and_cheat_policy" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jhw_t_make_sim()
     defer marrow.sim_close(move sim)
     let _: ai.EntityId = marrow.sim_add_player(sim, 9u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        let _ = s.config.insert("ui.marrow_screen_open", "0")
+        let _ = s.config.insert("ui.mc_container_screen", "1")
+    })
 
     provide { marrow.SimHost(sim) } {
         reset_jei_live_state()

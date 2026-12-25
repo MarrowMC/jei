@@ -1268,6 +1268,10 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         assert jei_load_live_snapshot().s2c_processed == 2u32
 
         // 8. on_net_c2s: fail-closed by default (403), then accepts authorized GiveItem + transfer.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            let _ = s.config.insert("ui.marrow_screen_open", "0")
+            let _ = s.config.insert("ui.mc_container_screen", "1")
+        })
         let util_ch: u64 = marrow.channel_hash(UTILITY_CHANNEL)
         let give_pkt: UtilityPacket = UtilityPacket.new(1u32, UtilityAction.GiveItem(k_osm, 12i64))
         let give_raw: [u8; 36] = UtilityPacket.encode(give_pkt)
@@ -1439,6 +1443,10 @@ test "jei_hooks_on_net_c2s_ghost_rejects_trailing_bytes" {
     trail.push(0x00u8)
     let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
     let saved: [u8; 64] = [0u8; 64]
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        let _ = s.config.insert("ui.marrow_screen_open", "0")
+        let _ = s.config.insert("ui.mc_container_screen", "1")
+    })
 
     provide { marrow.SimHost(sim) } {
         reset_jei_live_state()

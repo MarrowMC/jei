@@ -224,6 +224,10 @@ priv const JHK_SPAWN_CAP: u64 = 4096u64
 priv const JHK_CHUNK_CAP: u64 = 2048u64
 priv const JHK_MAX_GIVE_COUNT: i64 = 2304i64
 priv const JHK_MAX_STACK_SIZE: i64 = 64i64
+priv const JHK_SVC_BIT_UI: u64 = 1u64 << 5u64
+priv const JHK_SVC_BIT_WORLD_WRITE: u64 = 1u64 << 8u64
+priv const JHK_HOOK_NET_C2S: u64 = 1u64 << 13u64
+priv const JHK_MAX_MOD_SLOTS: u32 = 256u32
 priv const JHK_CMD_MOD_MASK: u8 = marrow.MOD_CTRL | marrow.MOD_ALT | marrow.MOD_SUPER
 priv const JHK_LIVE_HANDLE_CFG_KEY: str = "jei.__live_state_handle"
 priv const JHK_LIVE_BOX_TAG: u64 = 0x4A45_494C_4956_3031u64
@@ -3957,19 +3961,33 @@ priv fn jhk_queue_cheat_give(
         }
         .None => jei_catalog_kind(box_val.state, key),
     }
-    let eff_kind: u8 = if raw_kind == content.RES_KIND_FLUID || raw_kind == content.RES_KIND_CHEMICAL {
+    let eff_kind: u8 = if raw_kind == content.RES_KIND_ITEM || raw_kind == content.RES_KIND_BLOCK {
+        content.RES_KIND_ITEM
+    } else if raw_kind == content.RES_KIND_FLUID || raw_kind == content.RES_KIND_CHEMICAL {
         raw_kind
     } else {
-        content.RES_KIND_ITEM
+        return false
     }
     let eff_meta: u32 = if meta_hash != 0u64 {
-        meta_hash.to_u32()
+        if meta_hash > 0xFFFF_FFFFu64 {
+            return false
+        }
+        let narrowed: u32 = meta_hash.to_u32()
+        if narrowed == UTILITY_META_ID_INVALID {
+            return false
+        }
+        narrowed
     } else if cat_entry is .Some(ci) {
         let iu: u64 = ci.to_u64()
-        if iu < box_val.state.catalog.uids.len() { box_val.state.catalog.uids[iu].meta_id } else { 0u32 }
+        let cm: u32 = if iu < box_val.state.catalog.uids.len() { box_val.state.catalog.uids[iu].meta_id } else { 0u32 }
+        if cm == UTILITY_META_ID_INVALID {
+            return false
+        }
+        cm
     } else {
         0u32
     }
+    let hint_max: u8 = jhk_catalog_max_stack(box_val.state.catalog, key, eff_meta)
     if hotbar_slot is .Some(slot) {
         let flags: CheatHotbarFlags = CheatHotbarFlags {
             cheat_enabled: jh_cheat_enabled(box_val.state)
@@ -3982,7 +4000,7 @@ priv fn jhk_queue_cheat_give(
             eff_kind,
             eff_meta,
             count,
-            JHK_MAX_STACK_SIZE.to_u8(),
+            hint_max,
             flags,
         ) is .Some(req) {
             box_val.pending_give_ex.push(req)
@@ -3993,7 +4011,7 @@ priv fn jhk_queue_cheat_give(
     if eff_meta != 0u32 || eff_kind != content.RES_KIND_ITEM || box_val.config.give_mode == .MousePickup {
         let base_req: CheatGiveRequest = CheatGiveRequest.new(key, count, box_val.config.give_mode)
         let typed: CheatGiveRequest = CheatGiveRequest.with_subtype(base_req, eff_kind, eff_meta)
-        box_val.pending_give_ex.push(CheatGiveRequest.clamped(typed, JHK_MAX_STACK_SIZE.to_u8()))
+        box_val.pending_give_ex.push(CheatGiveRequest.clamped(typed, hint_max))
         return true
     }
     jh_queue_utility(mut box_val.state, UtilityAction.GiveItem(key, count))
@@ -4822,9 +4840,29 @@ priv fn jhk_fit_count(avail: f32, step: f32) -> u32 {
     if !(n > 0.0f32) { 0u32 } else { n.to_u32() }
 }
 
-priv fn jhk_has_auth_blob() -> bool needs { marrow.Save } {
-    let buf: [u8; 4] = [0u8; 4]
-    marrow.Save.load_blob(JEI_SAVE_KEY_AUTH, mut buf) >= JEI_AUTH_BLOB_BYTES.to_i64()
+priv fn jhk_catalog_max_stack(cat: JeiCatalog, key: u64, meta_id: u32) -> u8 {
+    if key == 0u64 {
+        return 0u8
+    }
+    let idx_opt: Option<u32> = if meta_id != 0u32 {
+        match JeiCatalog.find_by_uid(cat, IngredientUid.item(key, meta_id)) {
+            .Some(i) => .Some(i),
+            .None => jhk_find_catalog_entry(cat, key),
+        }
+    } else {
+        jhk_find_catalog_entry(cat, key)
+    }
+    if idx_opt is .Some(ci) {
+        let iu: u64 = ci.to_u64()
+        if iu < cat.max_stacks.len() {
+            let ms: u8 = cat.max_stacks[iu]
+            if ms > UTILITY_MAX_STACK_HARD {
+                return UTILITY_MAX_STACK_HARD
+            }
+            return ms
+        }
+    }
+    0u8
 }
 
 priv fn jhk_read_auth() -> JeiNetAuth needs { marrow.Save } {
@@ -8646,19 +8684,45 @@ priv fn jhk_eval_transfer_v2(
     }
 }
 
-priv fn jhk_should_drain_shared_transfer_channels(box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Save } {
-    // When a Marrow machine screen is open, the owning mod (such as Ender IO, Mekanism,
-    // or Refined Storage) consumes `marrow:recipe_transfer` and `marrow:ghost_set` from
-    // the shared C2S ring. Do not pop those packets ahead of it.
-    if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")) {
+priv fn jhk_has_other_net_c2s_mod() -> bool needs { marrow.Core } {
+    let seen: u32 = 0u32
+    let slot: u32 = 0u32
+    while slot < JHK_MAX_MOD_SLOTS {
+        let info: marrow.ModInfo = marrow.Core.mod_meta(slot)
+        if info.enabled && (info.hooks_mask & JHK_HOOK_NET_C2S) != 0u64 {
+            seen += 1u32
+            if seen >= 2u32 {
+                return true
+            }
+        }
+        slot += 1u32
+    }
+    false
+}
+
+priv fn jhk_should_drain_shared_transfer_channels(box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.WorldRead } {
+    // `marrow.Net.recv` pops destructively from the shared C2S ring with no peek, and the
+    // SDK exposes no server-side per-player open-menu query. Fail closed on dedicated
+    // servers (no `SVC_BIT_UI`), remote clients (no `SVC_BIT_WORLD_WRITE`), and sessions
+    // with multiple connected players so JEI never steals packets owned by another mod.
+    let req_caps: u64 = JHK_SVC_BIT_UI | JHK_SVC_BIT_WORLD_WRITE
+    if (marrow.Core.host_caps_mask() & req_caps) != req_caps {
         return false
     }
-    // Also yield when a non-zero Marrow screen ID is tracked without a staged JEI auth
-    // blob (covers the window before `ui.marrow_screen_open` updates).
-    if box_val.state.active_screen_id != 0u32 && !jhk_has_auth_blob() {
+    let pids: [u32; 2] = [0u32; 2]
+    if marrow.WorldRead.player_list(mut pids) > 1u32 {
         return false
     }
-    true
+    // Yield whenever a Marrow screen is tracked, even when `JEI_SAVE_KEY_AUTH` is staged.
+    if box_val.state.active_screen_id != 0u32 {
+        return false
+    }
+    // On an integrated single-player host, require the host to explicitly report no Marrow
+    // screen and an open vanilla container screen (such as a crafting table).
+    if !jhk_cfg_is_falsy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")) {
+        return false
+    }
+    jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_CONTAINER_SCREEN_CFG_KEY, ""))
 }
 
 priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
@@ -8699,21 +8763,25 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
             ri += 1u64
         }
 
-        let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
-        loop {
-            let .Some((_sid, plen)) = marrow.Net.recv(ch_ghost, mut buf) else { break }
-            if !auth_loaded {
-                auth = jhk_read_auth()
-                auth_loaded = true
-            }
-            if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES && auth.can_reach {
-                let slice: [u8] = buf[0u64..plen.to_u64()]
-                let r: net.BitReader = net.BitReader.new(slice)
-                let dec: Result<net.GhostSetC2s, net.NetError> = try net.decode_ghost_set_c2s(mut r)
-                if dec is .Ok(_) && r.is_eof() {
-                    let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_GHOST, slice)
-                    box_val.snap.c2s_processed += 1u32
-                    dirty = true
+        // Vanilla containers have no ghost slots; leave `marrow:ghost_set` untouched
+        // whenever another enabled mod subscribes to `HOOK_NET_C2S`.
+        if !jhk_has_other_net_c2s_mod() {
+            let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
+            loop {
+                let .Some((_sid, plen)) = marrow.Net.recv(ch_ghost, mut buf) else { break }
+                if !auth_loaded {
+                    auth = jhk_read_auth()
+                    auth_loaded = true
+                }
+                if plen > 0u32 && plen.to_u64() <= JHK_C2S_BUF_BYTES && auth.can_reach {
+                    let slice: [u8] = buf[0u64..plen.to_u64()]
+                    let r: net.BitReader = net.BitReader.new(slice)
+                    let dec: Result<net.GhostSetC2s, net.NetError> = try net.decode_ghost_set_c2s(mut r)
+                    if dec is .Ok(_) && r.is_eof() {
+                        let _: bool = marrow.Save.save_blob(JEI_SAVE_KEY_C2S_GHOST, slice)
+                        box_val.snap.c2s_processed += 1u32
+                        dirty = true
+                    }
                 }
             }
         }
@@ -8752,8 +8820,9 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
                 validate_cheat_give_packet(buf[0u64..UTILITY_GIVE_EX_BYTES], caller, policy)
             if reason == .None {
                 if req_opt is .Some(req) {
+                    let hint_max: u8 = jhk_catalog_max_stack(box_val.state.catalog, req.key, req.meta_id)
                     let eff_reason: CheatDenyReason =
-                        apply_cheat_give(sender_id, req, JHK_MAX_STACK_SIZE.to_u8(), caller, policy)
+                        apply_cheat_give(sender_id, req, hint_max, caller, policy)
                     if eff_reason == .None {
                         box_val.snap.utility_accepted += 1u32
                         box_val.snap.c2s_processed += 1u32
@@ -8780,9 +8849,10 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
 }
 
 /// Canonical 0-argument hook entrypoint for `HOOK_NET_C2S`.
-/// Drains queued packets on `UTILITY_CHANNEL`, plus `RECIPE_TRANSFER_CHANNEL` and
-/// `GHOST_SET_CHANNEL` when no Marrow machine screen owns them (`ui.marrow_screen_open`
-/// is not truthy and no unauthenticated non-zero screen ID is active). Decodes v1/v2
+/// Drains queued packets on `UTILITY_CHANNEL`, plus `RECIPE_TRANSFER_CHANNEL` (and
+/// `GHOST_SET_CHANNEL` when no other enabled mod subscribes to `HOOK_NET_C2S`) only on an
+/// integrated single-player host with an active vanilla container screen and no Marrow
+/// screen open. Decodes v1/v2
 /// `JeiTransferC2sV2` requests via
 /// `net.decode_jei_transfer_c2s_compat`, emits `PKT_JEI_TRANSFER_RESULT_S2C` replies on
 /// `RECIPE_TRANSFER_CHANNEL`, validates fail-closed `JEI_SAVE_KEY_AUTH` permissions, and

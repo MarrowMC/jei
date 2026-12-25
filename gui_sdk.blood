@@ -1615,10 +1615,11 @@ priv fn jsdk_draw_slot(
     }
     let (had_hov, prev_key): (bool, u64) = jsdk_hovered_ingredient_key()
     let s_key: u64 = stack.key
+    let base_flags: u8 = marrow.SLOT_FLAG_NO_FRAME | marrow.SLOT_FLAG_IGNORED | marrow.SLOT_FLAG_READ_ONLY
     let flags: u8 = if jsdk_is_dark(th) {
-        marrow.SLOT_FLAG_DARK | marrow.SLOT_FLAG_NO_FRAME
+        base_flags | marrow.SLOT_FLAG_DARK
     } else {
-        marrow.SLOT_FLAG_NO_FRAME
+        base_flags
     }
     let act: marrow.SlotAction = marrow.Ui.slot_ex(id, stack, ir, flags)
     let (now_hov, now_key): (bool, u64) = jsdk_hovered_ingredient_key()

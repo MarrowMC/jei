@@ -4525,6 +4525,144 @@ test "jei_v2_264_net_c2s_yields_transfer_and_ghost_to_marrow_screen" {
     }
 }
 
+test "jei_v2_264_net_c2s_shared_gate_fails_closed_on_dedicated_mp_and_stale" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let _ = marrow.sim_add_player(sim, 9u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+
+    let ch_xfer: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
+    let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
+    let ch_util: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let k_iron: u64 = content.CanonicalKey.item("minecraft", "iron_ingot").id_hash
+
+    let xfer_raw: Vec<u8> = encode_jei_transfer_v2_packet(net.JeiTransferC2sV2 {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        recipe_id: 42u32
+        category_hash: recipe_type_hash("minecraft:crafting")
+        mode: .CraftOne
+        allow_partial_ghost: false
+    })
+    let .Ok(ghost_raw) = jei_encode_ghost_set_packet(net.GhostSetC2s {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        slot_id: 0u16
+        item_hash: k_iron
+        count: 1i32
+        meta_id: 0u32
+    }) else { assert false; return }
+    let util_raw: [u8; 36] = UtilityPacket.encode(UtilityPacket.new(1u32, UtilityAction.GiveItem(k_iron, 1i64)))
+    let rbuf: [u8; 128] = [0u8; 128]
+    let full_caps: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(
+        sim, |mut s: marrow.SimState| -> u64 { s.host_caps_mask },
+    )
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+        let auth_reach: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: false, cheat_enabled: false })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_reach)
+
+        // 1. Dedicated server (no SVC_BIT_UI) never drains shared channels, even with stale flags + auth.
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.host_caps_mask = full_caps & (~JHK_SVC_BIT_UI)
+        })
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        marrow.sim_push_packet(sim, ch_util, 9u32, util_raw)
+        on_net_c2s()
+        assert jei_load_live_snapshot().c2s_processed == 0u32
+        assert jei_load_live_snapshot().utility_rejected == 1u32
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 2. Remote client-only session (no SVC_BIT_WORLD_WRITE) never drains shared channels.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.host_caps_mask = full_caps & (~JHK_SVC_BIT_WORLD_WRITE)
+        })
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 3. Integrated SP with no vanilla container open (or unset, as when screen_open == false) yields.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.host_caps_mask = full_caps
+        })
+        jvl_t_set_screen_flags(sim, "0", "0", "0", "0", "0", "0")
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            let _ = s.config.remove("ui.mc_container_screen")
+        })
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 4. Non-zero active_screen_id yields even when JEI_SAVE_KEY_AUTH is staged.
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        marrow.sim_set_gui_screen(sim, true, 12u32)
+        on_client_tick()
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 5. LAN/multiplayer (> 1 connected player) yields even when local host has a vanilla container open.
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        on_client_tick()
+        let _ = marrow.sim_add_player(sim, 10u32, 0i32, marrow.Vec3d { x: 4.0f64, y: 64.0f64, z: 0.0f64 })
+        marrow.sim_push_packet(sim, ch_xfer, 10u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 10u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_some()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+
+        // 6. Back to 1 player with vanilla container open and another HOOK_NET_C2S mod mounted:
+        //    drains recipe_transfer (vanilla crafting table) but leaves ghost_set queued.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.players.truncate(1u64)
+            s.mods.clear()
+            s.mods.push(marrow.ModInfo {
+                slot: 0u32, caps_mask: 0u64, hooks_mask: JEI_MOD_HOOKS_MASK,
+                traps: 0u32, enabled: true, last_us: 0u32, is_builtin: false,
+            })
+            s.mods.push(marrow.ModInfo {
+                slot: 1u32, caps_mask: 0u64, hooks_mask: JHK_HOOK_NET_C2S,
+                traps: 0u32, enabled: true, last_us: 0u32, is_builtin: false,
+            })
+        })
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_none()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+        assert jei_load_live_snapshot().c2s_processed == 1u32
+
+        // 7. When JEI is the sole enabled HOOK_NET_C2S mod in SP vanilla container, ghost_set drains too.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.mods[1u64].enabled = false
+        })
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_none()
+        assert jei_load_live_snapshot().c2s_processed == 2u32
+
+        on_shutdown()
+    }
+}
+
 test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)

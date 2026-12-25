@@ -206,7 +206,15 @@ test "utility_apply_cheat_give_rejects_over_cap" {
 
         let max_req: CheatGiveRequest = CheatGiveRequest.new(key, JEI_MAX_GIVE_COUNT, .Inventory)
         assert apply_cheat_give(3u32, max_req, 64u8, op, policy) == .None
-        assert marrow.WorldRead.player_slot_get(3u32, 0u16).amount == 64i64
+        let total: i64 = 0i64
+        let si: u16 = 0u16
+        while si < UTILITY_PLAYER_INV_SLOTS {
+            let sh: marrow.StackHandle = marrow.WorldRead.player_slot_get(3u32, si)
+            assert sh.amount == 64i64
+            total += sh.amount
+            si += 1u16
+        }
+        assert total == JEI_MAX_GIVE_COUNT
     }
 }
 
@@ -226,4 +234,222 @@ priv fn utt_decode_budget_probe(key: u64) -> bool {
 
 test "utility_give_count_decode_zero_alloc" {
     assert utt_decode_budget_probe(123u64)
+}
+
+priv fn utt_details_with_max_stack(max_stack: u32) -> marrow.SimItemDetails {
+    let no_ench: [marrow.ItemEnchantment; 0] = []
+    let no_str: [str; 0] = []
+    marrow.sim_item_details_new(max_stack, 0u32, 0u32, 0u64, 0u32, "", "", no_ench, no_str, "", "", no_str)
+}
+
+test "utility_jut2_hardening_kinds_meta_max_stack_occupancy_and_faults" {
+    let op: CheatCallerContext = utt_op_caller()
+    let policy: ServerCheatPolicy = ServerCheatPolicy.op_only()
+    let k_pearl: u64 = content.canonical_item_hash("minecraft", "ender_pearl")
+    let k_iron: u64 = content.canonical_item_hash("minecraft", "iron_ingot")
+    let k_custom: u64 = content.canonical_item_hash("minecraft", "stone")
+    let k_water: u64 = content.canonical_item_hash("minecraft", "water")
+    let k_acid: u64 = content.canonical_item_hash("mekanism", "sulfuric_acid")
+
+    // 1. Wire decode rejects META_ID_INVALID and non-ingredient kinds; keeps fluid/chemical typed.
+    let bad_meta: CheatGiveRequest = CheatGiveRequest.with_subtype(
+        CheatGiveRequest.new(k_iron, 1i64, .Inventory), content.RES_KIND_ITEM, UTILITY_META_ID_INVALID,
+    )
+    assert !CheatGiveRequest.is_valid(bad_meta)
+    assert decode_cheat_give_packet(encode_cheat_give_packet(bad_meta)).is_none()
+    assert validate_cheat_give(bad_meta, op, policy) == .InvalidRequest
+    let bad_kinds: [u8; 4] = [content.RES_KIND_ENERGY, content.RES_KIND_ENTITY, content.RES_KIND_BIOME, 255u8]
+    let bi: u64 = 0u64
+    while bi < 4u64 {
+        let bk: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_iron, 1i64, .Inventory), bad_kinds[bi], 0u32,
+        )
+        assert !CheatGiveRequest.is_valid(bk)
+        assert decode_cheat_give_packet(encode_cheat_give_packet(bk)).is_none()
+        bi += 1u64
+    }
+
+    // 2. Fluid and chemical decode as typed JUT2, but are rejected for item give (400 / InvalidRequest).
+    let r_fl: CheatGiveRequest = CheatGiveRequest.with_subtype(
+        CheatGiveRequest.new(k_water, 1i64, .Inventory), content.RES_KIND_FLUID, 0u32,
+    )
+    let r_ch: CheatGiveRequest = CheatGiveRequest.with_subtype(
+        CheatGiveRequest.new(k_acid, 1i64, .Inventory), content.RES_KIND_CHEMICAL, 0u32,
+    )
+    let raw_fl: [u8; 32] = encode_cheat_give_packet(r_fl)
+    let raw_ch: [u8; 32] = encode_cheat_give_packet(r_ch)
+    assert decode_cheat_give_packet(raw_fl) == .Some(r_fl)
+    assert decode_cheat_give_packet(raw_ch) == .Some(r_ch)
+    let (st_fl, _, dr_fl): (u16, Option<CheatGiveRequest>, CheatDenyReason) = validate_cheat_give_packet(raw_fl, op, policy)
+    let (st_ch, _, dr_ch): (u16, Option<CheatGiveRequest>, CheatDenyReason) = validate_cheat_give_packet(raw_ch, op, policy)
+    assert st_fl == UTILITY_STATUS_BAD_REQUEST && dr_fl == .InvalidRequest
+    assert st_ch == UTILITY_STATUS_BAD_REQUEST && dr_ch == .InvalidRequest
+
+    let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let pid: u32 = 5u32
+    let _ = marrow.sim_add_player(s, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+
+    provide { marrow.SimHost(s) } {
+        assert apply_cheat_give(pid, r_fl, 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, r_ch, 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, bad_meta, 64u8, op, policy) == .InvalidRequest
+        // Unknown player returns false from set_player_slot/set_carried -> InvalidRequest.
+        assert apply_cheat_give(999u32, CheatGiveRequest.new(k_iron, 1i64, .Inventory), 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(999u32, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+
+        // 3. Single-slot targets reject count > max_stack (no silent truncation) and clamp hint to 99.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 65i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_iron, 65i64, 0u8), 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_iron, 100i64, 0u8), 128u8, op, policy) == .InvalidRequest
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT))
+
+        // 4. Never overwrite existing non-empty carried or hotbar stacks.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 7i64, .MousePickup), 64u8, op, policy) == .None
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 1i64, .MousePickup), 16u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+        let cur_sh: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT)
+        assert cur_sh.key.bits == k_iron && cur_sh.amount == 7i64
+
+        assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_iron, 5i64, 2u8), 64u8, op, policy) == .None
+        assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_pearl, 1i64, 2u8), 16u8, op, policy) == .InvalidRequest
+        let hb2: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, 2u16)
+        assert hb2.key.bits == k_iron && hb2.amount == 5i64
+
+        // 5. player_item_details overrides max_stack hint (16 for ender pearl, 99 for custom component).
+        assert marrow.WorldWrite.set_player_slot(pid, 0u16, marrow.StackHandle {
+            key: resource.key_from_bits(k_pearl), amount: 4i64, aux_val: 0u64,
+        })
+        marrow.sim_set_player_item_details(s, pid, 0u16, utt_details_with_max_stack(16u32))
+        assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_pearl, 17i64, 1u8), 64u8, op, policy) == .InvalidRequest
+        // Exceeding total 16-per-slot capacity fails without mutating slot 0.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 1000i64, .Inventory), 64u8, op, policy) == .InvalidRequest
+        assert marrow.WorldRead.player_slot_get(pid, 0u16).amount == 4i64
+        // 32 pearls split as +12 into slot 0 (16), +16 into slot 1, +4 into slot 3 (skipping occupied slot 2).
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 32i64, .Inventory), 64u8, op, policy) == .None
+        assert marrow.WorldRead.player_slot_get(pid, 0u16).amount == 16i64
+        assert marrow.WorldRead.player_slot_get(pid, 1u16).amount == 16i64
+        assert marrow.WorldRead.player_slot_get(pid, 2u16).key.bits == k_iron
+        assert marrow.WorldRead.player_slot_get(pid, 3u16).amount == 4i64
+
+        // Custom max_stack = 99 (and > 99 clamped to 99) respected for matching (key, meta_id).
+        assert marrow.WorldWrite.set_player_slot(pid, 8u16, marrow.StackHandle {
+            key: resource.key_from_bits(k_custom), amount: 1i64, aux_val: 77u64,
+        })
+        marrow.sim_set_player_item_details(s, pid, 8u16, utt_details_with_max_stack(150u32))
+        let r_c100: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.to_hotbar(k_custom, 100i64, 7u8), content.RES_KIND_ITEM, 77u32,
+        )
+        let r_c99: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.to_hotbar(k_custom, 99i64, 7u8), content.RES_KIND_ITEM, 77u32,
+        )
+        assert apply_cheat_give(pid, r_c100, 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, r_c99, 64u8, op, policy) == .None
+        assert marrow.WorldRead.player_slot_get(pid, 7u16).amount == 99i64
+
+        // 6. Faulted set_carried and mid-loop set_player_slot fail cleanly and roll back earlier writes.
+        marrow.sim_set_faults(s, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
+        assert apply_delete_carried(pid, op, policy) == .InvalidRequest
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 7i64
+        assert apply_delete_carried(pid, op, policy) == .None
+
+        marrow.sim_set_faults(s, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT))
+
+        // Give 100 iron: first write merges +59 into slot 2 (5 -> 64), second write into slot 4 fails -> rollback slot 2 to 5.
+        marrow.sim_set_faults(s, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip: 1u16, count: 1u16 })
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 100i64, .Inventory), 64u8, op, policy) == .InvalidRequest
+        marrow.sim_clear_faults(s)
+        assert marrow.WorldRead.player_slot_get(pid, 2u16).amount == 5i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 4u16))
+    }
+}
+
+test "utility_jut2_on_net_c2s_and_queue_meta_hash_hardening" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let pid: u32 = 8u32
+    let _ = marrow.sim_add_player(sim, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let k_iron: u64 = content.canonical_item_hash("minecraft", "iron_ingot")
+    let k_water: u64 = content.canonical_item_hash("minecraft", "water")
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // 1. Fail-closed when JEI_SAVE_KEY_AUTH is absent.
+        let pkt_150: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.new(k_iron, 150i64, .Inventory))
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_150)
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == 0u32
+        assert jei_load_live_snapshot().utility_rejected == 1u32
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
+
+        // 2. Authorized JUT2 Inventory give of 150 grants 64 + 64 + 22 (not truncated to 64).
+        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_150)
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == 1u32
+        assert marrow.WorldRead.player_slot_get(pid, 0u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(pid, 1u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(pid, 2u16).amount == 22i64
+
+        // 3. Fluid, META_ID_INVALID, occupied hotbar, and faulted set_player_slot all increment
+        //    utility_rejected (never utility_accepted) and emit denial feedback.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.sent.clear() })
+        let pkt_fl: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_water, 1i64, .Inventory), content.RES_KIND_FLUID, 0u32,
+        ))
+        let pkt_bm: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_iron, 1i64, .Inventory), content.RES_KIND_ITEM, UTILITY_META_ID_INVALID,
+        ))
+        let pkt_occ: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.to_hotbar(k_iron, 1i64, 0u8))
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_fl)
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_bm)
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_occ)
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == 1u32
+        assert jei_load_live_snapshot().utility_rejected == 4u32
+        assert marrow.WorldRead.player_slot_get(pid, 0u16).amount == 64i64
+
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip: 0u16, count: 1u16 })
+        marrow.sim_push_packet(sim, ch_u, pid, encode_cheat_give_packet(CheatGiveRequest.to_hotbar(k_iron, 1i64, 5u8)))
+        on_net_c2s()
+        marrow.sim_clear_faults(sim)
+        assert jei_load_live_snapshot().utility_accepted == 1u32
+        assert jei_load_live_snapshot().utility_rejected == 5u32
+        let fb_count: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 {
+            let n: u64 = 0u64
+            let i: u64 = 0u64
+            while i < s.sent.len() {
+                if s.sent[i].channel == ch_fb {
+                    n += 1u64
+                }
+                i += 1u64
+            }
+            n
+        })
+        assert fb_count == 4u64
+
+        // 4. Client queue rejects meta_hash > u32::MAX and META_ID_INVALID without truncating.
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let box_val: JhkLiveBox = move slot
+            assert !jhk_queue_cheat_give(mut box_val, k_iron, 0x1_0000_0001u64, 1i64, .None)
+            assert !jhk_queue_cheat_give(mut box_val, k_iron, 0xFFFF_FFFFu64, 1i64, .None)
+            assert box_val.pending_give_ex.len() == 0u64
+            assert jhk_queue_cheat_give(mut box_val, k_iron, 0xFFFF_FFFEu64, 1i64, .None)
+            assert box_val.pending_give_ex.len() == 1u64
+            assert box_val.pending_give_ex[0u64].meta_id == 0xFFFF_FFFEu32
+            jhk_release_live_box(handle, persisted, move box_val)
+        } else {
+            assert false
+        }
+
+        on_shutdown()
+    }
 }
