@@ -1546,3 +1546,204 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     })
     assert bg_page_ok
 }
+
+priv layer JsdktSlotFlagSpyUi(
+    s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    rec: std.sync.Shared<std.sync.Mutex<Map<str, u8>>>,
+): marrow.Ui {
+    fn viewport() -> (f32, f32) { provide { marrow.SimHost(s) } { marrow.Ui.viewport() } }
+    fn tokens() -> theme.ThemeTokens { provide { marrow.SimHost(s) } { marrow.Ui.tokens() } }
+    fn measure_text(content: str, font_page: u8, scale: f32, flags: u8) -> f32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.measure_text(content, font_page, scale, flags) }
+    }
+    fn line_height(font_page: u8, scale: f32) -> f32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.line_height(font_page, scale) }
+    }
+    fn surface(r: marrow.Rect, style: marrow.SurfaceStyle) {
+        provide { marrow.SimHost(s) } { marrow.Ui.surface(r, style) }
+    }
+    fn glyph_run(id: str, content: str, x: f32, y: f32, font_page: u8, scale: f32, rgba: u32, flags: u8) {
+        provide { marrow.SimHost(s) } { marrow.Ui.glyph_run(id, content, x, y, font_page, scale, rgba, flags) }
+    }
+    fn item(id: str, stack: marrow.ItemView, r: marrow.Rect) {
+        provide { marrow.SimHost(s) } { marrow.Ui.item(id, stack, r) }
+    }
+    fn r#region(id: str, r: marrow.Rect, exclude_hud: bool) {
+        provide { marrow.SimHost(s) } { marrow.Ui.r#region(id, r, exclude_hud) }
+    }
+    fn sprite(sprite_key: u64, src: marrow.Rect, dst: marrow.Rect, tint: u32) -> bool {
+        provide { marrow.SimHost(s) } { marrow.Ui.sprite(sprite_key, src, dst, tint) }
+    }
+    fn nine_slice(sprite_id: u32, r: marrow.Rect, scale: f32, tile_center: bool, tint: u32) {
+        provide { marrow.SimHost(s) } { marrow.Ui.nine_slice(sprite_id, r, scale, tile_center, tint) }
+    }
+    fn tiled_sprite(sprite_id: u32, r: marrow.Rect, fill_px: f32, vertical: bool, scroll_y: f32, tint: u32) {
+        provide { marrow.SimHost(s) } { marrow.Ui.tiled_sprite(sprite_id, r, fill_px, vertical, scroll_y, tint) }
+    }
+    fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
+        provide { marrow.SimHost(s) } { marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts) }
+    }
+    fn sense(id: str, role: marrow.UiRole, label: str, r: marrow.Rect) -> marrow.Interaction {
+        provide { marrow.SimHost(s) } { marrow.Ui.sense(id, role, label, r) }
+    }
+    fn sense_ex(id: str, role: marrow.UiRole, label: str, value: f32, checked: bool, enabled: bool, r: marrow.Rect) -> marrow.Interaction {
+        provide { marrow.SimHost(s) } { marrow.Ui.sense_ex(id, role, label, value, checked, enabled, r) }
+    }
+    fn hit_test(r: marrow.Rect) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.hit_test(r) } }
+    fn slot(id: str, stack: marrow.ItemView, r: marrow.Rect) -> marrow.SlotAction {
+        provide { marrow.SimHost(s) } { marrow.Ui.slot(id, stack, r) }
+    }
+    fn slot_ex(id: str, stack: marrow.ItemView, r: marrow.Rect, flags: u8) -> marrow.SlotAction {
+        std.sync.Shared.with_mutex<Map<str, u8>, ()>(rec, |mut m: Map<str, u8>| {
+            let _ = m.insert(id.clone(), flags)
+        })
+        provide { marrow.SimHost(s) } { marrow.Ui.slot_ex(id, stack, r, flags) }
+    }
+    fn hovered_ingredient() -> Option<marrow.ItemView> {
+        provide { marrow.SimHost(s) } { marrow.Ui.hovered_ingredient() }
+    }
+    fn exclusions(mut out: [marrow.Rect]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.exclusions(mut out) }
+    }
+    fn drag_payload() -> marrow.DragPayload { provide { marrow.SimHost(s) } { marrow.Ui.drag_payload() } }
+    fn set_drag_payload(p: marrow.DragPayload) { provide { marrow.SimHost(s) } { marrow.Ui.set_drag_payload(p) } }
+    fn drag_slots(mut out: [u32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.drag_slots(mut out) } }
+    fn drag_axis(id: str, label: str, val: f32, lo: f32, hi: f32, step: f32, vertical: bool, r: marrow.Rect) -> (f32, marrow.Interaction) {
+        provide { marrow.SimHost(s) } { marrow.Ui.drag_axis(id, label, val, lo, hi, step, vertical, r) }
+    }
+    fn push_clip(r: marrow.Rect) { provide { marrow.SimHost(s) } { marrow.Ui.push_clip(r) } }
+    fn pop_clip() { provide { marrow.SimHost(s) } { marrow.Ui.pop_clip() } }
+    fn push_layer(layer: marrow.UiLayer) { provide { marrow.SimHost(s) } { marrow.Ui.push_layer(layer) } }
+    fn pop_layer() { provide { marrow.SimHost(s) } { marrow.Ui.pop_layer() } }
+    fn begin_tooltip(id: str, w: f32, h: f32) -> marrow.Rect {
+        provide { marrow.SimHost(s) } { marrow.Ui.begin_tooltip(id, w, h) }
+    }
+    fn tooltip(id: str, msg: str) { provide { marrow.SimHost(s) } { marrow.Ui.tooltip(id, msg) } }
+    fn scroll_offset(id: str, area: marrow.Rect, content_h: f32, view_h: f32, step_px: f32) -> f32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.scroll_offset(id, area, content_h, view_h, step_px) }
+    }
+    fn set_scroll_offset(id: str, y: f32) { provide { marrow.SimHost(s) } { marrow.Ui.set_scroll_offset(id, y) } }
+    fn capture_mouse() { provide { marrow.SimHost(s) } { marrow.Ui.capture_mouse() } }
+    fn set_focus(id: u64) { provide { marrow.SimHost(s) } { marrow.Ui.set_focus(id) } }
+    fn gui_screen_open() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_open() } }
+    fn gui_screen_id() -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.gui_screen_id() } }
+    fn set_clipboard(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.set_clipboard(text) } }
+    fn send_chat(text: str) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.send_chat(text) } }
+    fn close_local_screen() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.close_local_screen() } }
+    fn menu_info() -> Option<marrow.MenuInfo> { provide { marrow.SimHost(s) } { marrow.Ui.menu_info() } }
+    fn menu_slots(mut out: [marrow.StackHandle]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_slots(mut out) } }
+    fn menu_carried() -> marrow.StackHandle { provide { marrow.SimHost(s) } { marrow.Ui.menu_carried() } }
+    fn menu_data(mut out: [i32]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_data(mut out) } }
+    fn menu_offers(mut out: [marrow.MenuOffer]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_offers(mut out) } }
+    fn open_local_screen(screen_id: u16) -> bool { provide { marrow.SimHost(s) } { marrow.Ui.open_local_screen(screen_id) } }
+    fn client_message_next(after_seq: u64, mut text: [u8]) -> Option<marrow.ClientMessage> {
+        provide { marrow.SimHost(s) } { marrow.Ui.client_message_next(after_seq, mut text) }
+    }
+    fn boss_bar(index: u32, mut name: [u8]) -> Option<(u32, f32, u8)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.boss_bar(index, mut name) }
+    }
+    fn sidebar_line(index: u32, mut text: [u8]) -> Option<(u32, i32)> {
+        provide { marrow.SimHost(s) } { marrow.Ui.sidebar_line(index, mut text) }
+    }
+    fn menu_item_details(slot: u32) -> Option<marrow.ItemDetails> {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_details(slot) }
+    }
+    fn menu_item_enchantments(slot: u32, mut out: [marrow.ItemEnchantment]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_enchantments(slot, mut out) }
+    }
+    fn menu_item_text(slot: u32, kind: u8, index: u32, mut out: [u8]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_item_text(slot, kind, index, mut out) }
+    }
+    fn recipes_revision() -> u64 { provide { marrow.SimHost(s) } { marrow.Ui.recipes_revision() } }
+    fn recipes(start: u32, mut out: [marrow.RecipeInfo]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.recipes(start, mut out) }
+    }
+    fn recipe_ingredient(id: u32, index: u32, mut out: [u64]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.recipe_ingredient(id, index, mut out) }
+    }
+    fn server_address(mut out: [u8]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.server_address(mut out) } }
+    fn sign_editor() -> Option<(i32, i32, i32, bool)> { provide { marrow.SimHost(s) } { marrow.Ui.sign_editor() } }
+    fn book_editor() -> bool { provide { marrow.SimHost(s) } { marrow.Ui.book_editor() } }
+    fn menu_screen_info() -> Option<marrow.MenuScreenInfo> { provide { marrow.SimHost(s) } { marrow.Ui.menu_screen_info() } }
+    fn menu_slot_meta(mut out: [marrow.MenuSlotMeta]) -> u32 {
+        provide { marrow.SimHost(s) } { marrow.Ui.menu_slot_meta(mut out) }
+    }
+    fn menu_title(mut out: [u8]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_title(mut out) } }
+    fn menu_title_key(mut out: [u8]) -> u32 { provide { marrow.SimHost(s) } { marrow.Ui.menu_title_key(mut out) } }
+    fn set_screen_menu_meta(flags: u32, carried: marrow.ItemView) {
+        provide { marrow.SimHost(s) } { marrow.Ui.set_screen_menu_meta(flags, carried) }
+    }
+}
+
+test "jsdkt_slots_mark_ignored_and_read_only_while_keeping_interactions" {
+    let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(640i32, 360i32)
+    defer marrow.sim_close(move s)
+    let rec: std.sync.Shared<std.sync.Mutex<Map<str, u8>>> =
+        std.sync.Shared.new_mutex<Map<str, u8>>(Map.new<str, u8>())
+    defer std.sync.Shared.release_mutex(move rec)
+
+    let want_light: u8 = marrow.SLOT_FLAG_NO_FRAME | marrow.SLOT_FLAG_IGNORED | marrow.SLOT_FLAG_READ_ONLY
+    let want_dark: u8 = want_light | marrow.SLOT_FLAG_DARK
+
+    let th_light: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.light()
+    let th_dark: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
+
+    // 1. Light overlay slot emits IGNORED | READ_ONLY | NO_FRAME while keeping hover and LMB lookup.
+    let ov: JeiSdkOverlayView = JeiSdkOverlayView.new()
+    ov.items = jsdkt_sample_items(4u64)
+    let q: str = ""
+    marrow.sim_set_hovered(s, "jei.overlay.slot.0")
+    marrow.sim_click(s, "jei.overlay.slot.0")
+    let a_lmb: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
+        provide { JsdktSlotFlagSpyUi(s, rec) } {
+            render_ingredient_overlay_sdk(th_light, ov, mut q)
+        }
+    }
+    assert a_lmb.hovered_key == 1000u64
+    assert a_lmb.kind == .ShowRecipes && a_lmb.target_key == 1000u64
+    let f_light: Option<u8> = std.sync.Shared.with_mutex<Map<str, u8>, Option<u8>>(
+        rec, |mut m: Map<str, u8>| -> Option<u8> { m.lookup("jei.overlay.slot.0") },
+    )
+    assert f_light == .Some(want_light)
+    let hov_pub: bool = provide { marrow.SimHost(s) } {
+        match marrow.Ui.hovered_ingredient() {
+            .Some(iv) => iv.key == 1000u64,
+            .None => false,
+        }
+    }
+    assert hov_pub
+
+    // 2. Dark overlay slot adds SLOT_FLAG_DARK and keeps RMB uses lookup.
+    marrow.sim_advance_frame(s)
+    std.sync.Shared.with_mutex<Map<str, u8>, ()>(rec, |mut m: Map<str, u8>| { m.clear() })
+    jsdkt_right_click(s, "jei.overlay.slot.1")
+    let a_rmb: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
+        provide { JsdktSlotFlagSpyUi(s, rec) } {
+            render_ingredient_overlay_sdk(th_dark, ov, mut q)
+        }
+    }
+    assert a_rmb.kind == .ShowUses && a_rmb.target_key == 1001u64
+    let f_dark: Option<u8> = std.sync.Shared.with_mutex<Map<str, u8>, Option<u8>>(
+        rec, |mut m: Map<str, u8>| -> Option<u8> { m.lookup("jei.overlay.slot.1") },
+    )
+    assert f_dark == .Some(want_dark)
+
+    // 3. Lookup history overlay slot also emits IGNORED | READ_ONLY while keeping click lookup.
+    marrow.sim_advance_frame(s)
+    std.sync.Shared.with_mutex<Map<str, u8>, ()>(rec, |mut m: Map<str, u8>| { m.clear() })
+    let hist: LookupHistoryOverlay = LookupHistoryOverlay.new()
+    hist.enabled = true
+    let k_iron: u64 = content.canonical_item_hash("minecraft", "iron_ingot")
+    LookupHistoryOverlay.record(mut hist, LookupHistoryEntry.new(k_iron, "minecraft:iron_ingot", "Iron Ingot"))
+    marrow.sim_click(s, "jei.history.slot.0")
+    let h_act: LookupHistoryAction = provide { marrow.SimHost(s) } {
+        provide { JsdktSlotFlagSpyUi(s, rec) } {
+            render_lookup_history_sdk(th_light, mut hist, marrow.rect(6.0f32, 6.0f32, 120.0f32, 300.0f32), false)
+        }
+    }
+    assert h_act.clicked_index == 0i32 && h_act.clicked_key == k_iron && !h_act.clicked_right
+    let f_hist: Option<u8> = std.sync.Shared.with_mutex<Map<str, u8>, Option<u8>>(
+        rec, |mut m: Map<str, u8>| -> Option<u8> { m.lookup("jei.history.slot.0") },
+    )
+    assert f_hist == .Some(want_light)
+}

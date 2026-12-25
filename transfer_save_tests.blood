@@ -1748,6 +1748,10 @@ test "the network hook drops padded transfer packets and ghost packets from out 
     let sim = marrow.sim_new()
     defer marrow.sim_close(move sim)
     let _ = marrow.sim_add_player(sim, 7u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        let _ = s.config.insert("ui.marrow_screen_open", "0")
+        let _ = s.config.insert("ui.mc_container_screen", "1")
+    })
     let xfer_ch: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
     let ghost_ch: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
     let padded: Vec<u8> = encode_jei_transfer_v2_packet(jts_t_transfer_v2_packet(1u32, 0u64))
