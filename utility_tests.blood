@@ -453,3 +453,174 @@ test "utility_jut2_on_net_c2s_and_queue_meta_hash_hardening" {
         on_shutdown()
     }
 }
+
+test "utility_jut1_on_net_c2s_hardening_and_rollback" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let pid: u32 = 8u32
+    let _ = marrow.sim_add_player(sim, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let k_iron: u64 = content.canonical_item_hash("testmod", "plain_ingot")
+    let k_pearl: u64 = content.canonical_item_hash("minecraft", "ender_pearl")
+    let k_custom: u64 = content.canonical_item_hash("testmod", "bulk_ingot")
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // Seed catalog max_stack hints (16 for ender pearl, 99 for custom stackable).
+        // Update in place when on_init already seeded the key, since build() keeps the earliest index.
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let box_val: JhkLiveBox = move slot
+            let no_tags: [str; 0] = []
+            let m_pearl: CatalogMeta = CatalogMeta.empty()
+            m_pearl.max_stack = 16u8
+            if JeiCatalog.find_by_key(box_val.state.catalog, k_pearl) is .Some(pi) {
+                assert JeiCatalog.set_meta(mut box_val.state.catalog, pi, m_pearl)
+            } else {
+                let _ = JeiCatalog.add_uid_with_meta(
+                    mut box_val.state.catalog,
+                    IngredientUid.item(k_pearl, 0u32),
+                    "Ender Pearl", "minecraft", "", no_tags, false, m_pearl,
+                )
+            }
+            let m_custom: CatalogMeta = CatalogMeta.empty()
+            m_custom.max_stack = 99u8
+            let _ = JeiCatalog.add_uid_with_meta(
+                mut box_val.state.catalog,
+                IngredientUid.item(k_custom, 0u32),
+                "Bulk Ingot", "testmod", "", no_tags, false, m_custom,
+            )
+            JeiCatalog.build(mut box_val.state.catalog)
+            assert jhk_catalog_max_stack(box_val.state.catalog, k_pearl, 0u32) == 16u8
+            assert jhk_catalog_max_stack(box_val.state.catalog, k_custom, 0u32) == 99u8
+            assert jhk_catalog_max_stack(box_val.state.catalog, k_iron, 0u32) == 0u8
+            jhk_release_live_box(handle, persisted, move box_val)
+        } else {
+            assert false
+        }
+
+        // 1. Fail-closed when JEI_SAVE_KEY_AUTH is absent.
+        let pkt_iron_150: [u8; 36] = UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_iron, 150i64)))
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_iron_150)
+        on_net_c2s()
+        let s0: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s0.utility_accepted == 0u32 && s0.utility_rejected == 1u32 && s0.c2s_processed == 0u32
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
+
+        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.sent.clear() })
+
+        // 2. Authorized JUT1 GiveItem honors catalog max_stack = 16 (40 -> 16 + 16 + 8).
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(2u32, .GiveItem(k_pearl, 40i64))))
+        on_net_c2s()
+        let s1: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s1.utility_accepted == 1u32 && s1.utility_rejected == 1u32 && s1.c2s_processed == 1u32
+        assert marrow.WorldRead.player_slot_get(pid, 0u16).amount == 16i64
+        assert marrow.WorldRead.player_slot_get(pid, 1u16).amount == 16i64
+        assert marrow.WorldRead.player_slot_get(pid, 2u16).amount == 8i64
+
+        // 3. Authorized JUT1 GiveItem honors catalog max_stack = 99 (150 -> 99 + 51, not 64-capped).
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(3u32, .GiveItem(k_custom, 150i64))))
+        on_net_c2s()
+        let s2: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s2.utility_accepted == 2u32 && s2.utility_rejected == 1u32 && s2.c2s_processed == 2u32
+        assert marrow.WorldRead.player_slot_get(pid, 3u16).amount == 99i64
+        assert marrow.WorldRead.player_slot_get(pid, 4u16).amount == 51i64
+
+        // 4. Mid-give set_player_slot fault past the 64-item boundary rolls back all earlier writes
+        //    (partial slot 5 restored to 10, slot 6 back to empty, slot 7 empty) and rejects.
+        assert marrow.WorldWrite.set_player_slot(pid, 5u16, marrow.StackHandle {
+            key: resource.key_from_bits(k_iron), amount: 10i64, aux_val: 0u64,
+        })
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_PLAYER_SLOT, skip: 2u16, count: 1u16 })
+        marrow.sim_push_packet(sim, ch_u, pid, pkt_iron_150)
+        on_net_c2s()
+        marrow.sim_clear_faults(sim)
+        let s3: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s3.utility_accepted == 2u32 && s3.utility_rejected == 2u32 && s3.c2s_processed == 2u32
+        assert marrow.WorldRead.player_slot_get(pid, 5u16).amount == 10i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 6u16))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 7u16))
+
+        // 5. Exceeding remaining 16-per-slot capacity (8 + 30*16 = 488 < 600) rejects with zero mutation.
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(4u32, .GiveItem(k_pearl, 600i64))))
+        on_net_c2s()
+        let s4: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s4.utility_accepted == 2u32 && s4.utility_rejected == 3u32 && s4.c2s_processed == 2u32
+        assert marrow.WorldRead.player_slot_get(pid, 2u16).amount == 8i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 6u16))
+
+        // 6. Unfaulted JUT1 GiveItem of 150 iron (uncataloged -> default 64) grants 54 + 64 + 32.
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(5u32, .GiveItem(k_iron, 150i64))))
+        on_net_c2s()
+        let s5: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s5.utility_accepted == 3u32 && s5.utility_rejected == 3u32 && s5.c2s_processed == 3u32
+        assert marrow.WorldRead.player_slot_get(pid, 5u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(pid, 6u16).amount == 64i64
+        assert marrow.WorldRead.player_slot_get(pid, 7u16).amount == 32i64
+
+        // 7. Unknown sender_id fails set_player_slot and increments utility_rejected (not accepted).
+        marrow.sim_push_packet(sim, ch_u, 999u32, UtilityPacket.encode(UtilityPacket.new(6u32, .GiveItem(k_iron, 1i64))))
+        on_net_c2s()
+        let s6: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s6.utility_accepted == 3u32 && s6.utility_rejected == 4u32 && s6.c2s_processed == 3u32
+
+        // 8. TrashCursor checks apply_delete_carried: faulted set_carried rejects and preserves cursor.
+        assert marrow.WorldWrite.set_carried(pid, marrow.StackHandle {
+            key: resource.key_from_bits(k_iron), amount: 5i64, aux_val: 0u64,
+        })
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(7u32, .TrashCursor)))
+        on_net_c2s()
+        marrow.sim_clear_faults(sim)
+        let s7: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s7.utility_accepted == 3u32 && s7.utility_rejected == 5u32 && s7.c2s_processed == 3u32
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 5i64
+
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(8u32, .TrashCursor)))
+        on_net_c2s()
+        let s8: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s8.utility_accepted == 4u32 && s8.utility_rejected == 5u32 && s8.c2s_processed == 4u32
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT))
+
+        // 9. Direct helper rejects count > JHK_MAX_GIVE_COUNT without silent clamping.
+        let (policy, caller): (ServerCheatPolicy, CheatCallerContext) =
+            jhk_cheat_policy_and_caller(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
+        let empty_cat: JeiCatalog = JeiCatalog.new()
+        let over_req: CheatGiveRequest = CheatGiveRequest.new(k_iron, JHK_MAX_GIVE_COUNT + 1i64, .Inventory)
+        assert jhk_apply_cheat_give_v2(empty_cat, pid, over_req, caller, policy) == .InvalidRequest
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 8u16))
+
+        // 10. Other authorized JUT1 actions remain accepted.
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(9u32, .TimeNoon)))
+        on_net_c2s()
+        let s9: JeiLiveSnapshot = jei_load_live_snapshot()
+        assert s9.utility_accepted == 5u32 && s9.utility_rejected == 5u32 && s9.c2s_processed == 5u32
+
+        // 11. All 4 post-validation JUT1 rejections emitted InvalidRequest feedback on ch_fb.
+        let (fb_total, fb_invalid): (u64, u64) = std.sync.Shared.with_mutex<marrow.SimState, (u64, u64)>(
+            sim,
+            |mut s: marrow.SimState| -> (u64, u64) {
+                let tot: u64 = 0u64
+                let inv: u64 = 0u64
+                let i: u64 = 0u64
+                while i < s.sent.len() {
+                    if s.sent[i].channel == ch_fb {
+                        tot += 1u64
+                        if decode_cheat_feedback_packet(s.sent[i].payload.view_of()) == .Some(.InvalidRequest) {
+                            inv += 1u64
+                        }
+                    }
+                    i += 1u64
+                }
+                (tot, inv)
+            },
+        )
+        assert fb_total == 4u64 && fb_invalid == 4u64
+
+        on_shutdown()
+    }
+}

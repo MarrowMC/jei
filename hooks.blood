@@ -229,7 +229,8 @@ priv const JHK_MAX_STACK_SIZE: i64 = 64i64
 priv const JHK_SVC_BIT_UI: u64 = 1u64 << 5u64
 priv const JHK_SVC_BIT_WORLD_WRITE: u64 = 1u64 << 8u64
 priv const JHK_HOOK_NET_C2S: u64 = 1u64 << 13u64
-priv const JHK_MAX_MOD_SLOTS: u32 = 256u32
+/// Maximum runtime mod slots scanned via `Core.mod_meta` (matches `abi_vtable.BMOD_MAX_MOD_SLOTS`).
+priv const JHK_MAX_MOD_SLOTS: u32 = 1024u32
 priv const JHK_CMD_MOD_MASK: u8 = marrow.MOD_CTRL | marrow.MOD_ALT | marrow.MOD_SUPER
 priv const JHK_LIVE_HANDLE_CFG_KEY: str = "jei.__live_state_handle"
 priv const JHK_LIVE_BOX_TAG: u64 = 0x4A45_494C_4956_3031u64
@@ -5015,30 +5016,33 @@ priv fn jhk_cheat_policy_and_caller(auth: JeiNetAuth) -> (ServerCheatPolicy, Che
 }
 
 priv fn jhk_apply_cheat_give_v2(
+    cat: JeiCatalog,
     sender_id: u32,
-    key: u64,
-    count: i64,
-    auth: JeiNetAuth,
+    req: CheatGiveRequest,
+    caller: CheatCallerContext,
+    policy: ServerCheatPolicy,
 ) -> CheatDenyReason needs { marrow.WorldRead, marrow.WorldWrite } {
-    if count <= 0i64 || key == 0u64 {
+    if req.count <= 0i64 || req.count > JHK_MAX_GIVE_COUNT || req.key == 0u64 {
         return .InvalidRequest
     }
-    let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
-    let rem: i64 = if count > JHK_MAX_GIVE_COUNT { JHK_MAX_GIVE_COUNT } else { count }
-    while rem > 0i64 {
-        let take: i64 = if rem > JHK_MAX_STACK_SIZE { JHK_MAX_STACK_SIZE } else { rem }
-        let req: CheatGiveRequest = CheatGiveRequest.with_subtype(
-            CheatGiveRequest.new(key, take, .Inventory),
-            content.RES_KIND_ITEM,
-            0u32,
-        )
-        let reason: CheatDenyReason = apply_cheat_give(sender_id, req, JHK_MAX_STACK_SIZE.to_u8(), caller, policy)
-        if reason != .None {
-            return reason
-        }
-        rem -= take
+    let hint_max: u8 = jhk_catalog_max_stack(cat, req.key, req.meta_id)
+    apply_cheat_give(sender_id, req, hint_max, caller, policy)
+}
+
+priv fn jhk_record_utility_outcome(
+    mut box_val: JhkLiveBox,
+    sender_id: u32,
+    ch_fb: u64,
+    reason: CheatDenyReason,
+) needs { marrow.Net } {
+    if reason == .None {
+        box_val.snap.utility_accepted += 1u32
+        box_val.snap.c2s_processed += 1u32
+    } else {
+        let fb: [u8; 2] = encode_cheat_feedback_packet(reason)
+        let _: bool = marrow.Net.send_player(sender_id, ch_fb, fb)
+        box_val.snap.utility_rejected += 1u32
     }
-    .None
 }
 
 priv fn jhk_record_lookup_history(mut box_val: JhkLiveBox, key: u64) {
@@ -8621,6 +8625,8 @@ priv fn jhk_eval_transfer_v2(
     }
 }
 
+// Scan the full slot table: slots can be sparse after unloads, and `Core.mod_meta`
+// returns a disabled `ModInfo` for empty or out-of-range slots without allocating.
 priv fn jhk_has_other_net_c2s_mod() -> bool needs { marrow.Core } {
     let seen: u32 = 0u32
     let slot: u32 = 0u32
@@ -8737,14 +8743,23 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
                 UtilityPacket.validate(buf[0u64..UTILITY_PKT_BYTES], auth.sender_is_op, auth.cheat_enabled)
             if status == UTILITY_STATUS_OK {
                 if pkt_opt is .Some(pkt) {
-                    if pkt.action is .GiveItem(key, count) {
-                        let _: CheatDenyReason = jhk_apply_cheat_give_v2(sender_id, key, count, auth)
-                    } else if pkt.action is .TrashCursor {
-                        let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
-                        let _: CheatDenyReason = apply_delete_carried(sender_id, caller, policy)
+                    let eff_reason: CheatDenyReason = match pkt.action {
+                        .GiveItem(key, count) => {
+                            let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
+                            let req: CheatGiveRequest = CheatGiveRequest.with_subtype(
+                                CheatGiveRequest.new(key, count, .Inventory),
+                                content.RES_KIND_ITEM,
+                                0u32,
+                            )
+                            jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, policy)
+                        },
+                        .TrashCursor => {
+                            let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
+                            apply_delete_carried(sender_id, caller, policy)
+                        },
+                        _ => .None,
                     }
-                    box_val.snap.utility_accepted += 1u32
-                    box_val.snap.c2s_processed += 1u32
+                    jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, eff_reason)
                     dirty = true
                 }
             } else {
@@ -8757,23 +8772,13 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
                 validate_cheat_give_packet(buf[0u64..UTILITY_GIVE_EX_BYTES], caller, policy)
             if reason == .None {
                 if req_opt is .Some(req) {
-                    let hint_max: u8 = jhk_catalog_max_stack(box_val.state.catalog, req.key, req.meta_id)
                     let eff_reason: CheatDenyReason =
-                        apply_cheat_give(sender_id, req, hint_max, caller, policy)
-                    if eff_reason == .None {
-                        box_val.snap.utility_accepted += 1u32
-                        box_val.snap.c2s_processed += 1u32
-                    } else {
-                        let fb: [u8; 2] = encode_cheat_feedback_packet(eff_reason)
-                        let _: bool = marrow.Net.send_player(sender_id, ch_fb, fb)
-                        box_val.snap.utility_rejected += 1u32
-                    }
+                        jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, policy)
+                    jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, eff_reason)
                     dirty = true
                 }
             } else {
-                let fb: [u8; 2] = encode_cheat_feedback_packet(reason)
-                let _: bool = marrow.Net.send_player(sender_id, ch_fb, fb)
-                box_val.snap.utility_rejected += 1u32
+                jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, reason)
                 dirty = true
             }
         } else {

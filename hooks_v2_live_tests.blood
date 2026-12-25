@@ -4381,6 +4381,123 @@ test "jei_v2_264_net_c2s_shared_gate_fails_closed_on_dedicated_mp_and_stale" {
     }
 }
 
+@budget(max_heap_allocs: 0)
+priv fn jvl_t_budget_has_other_net_c2s_mod() -> bool needs { marrow.Core } {
+    jhk_has_other_net_c2s_mod()
+}
+
+test "jei_v2_264_net_c2s_ghost_gate_scans_slots_up_to_1024" {
+    assert JHK_MAX_MOD_SLOTS == 1024u32
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let _ = marrow.sim_add_player(sim, 9u32, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+
+    let ch_xfer: u64 = marrow.channel_hash(RECIPE_TRANSFER_CHANNEL)
+    let ch_ghost: u64 = marrow.channel_hash(GHOST_SET_CHANNEL)
+    let k_iron: u64 = content.CanonicalKey.item("minecraft", "iron_ingot").id_hash
+    let xfer_raw: Vec<u8> = encode_jei_transfer_v2_packet(net.JeiTransferC2sV2 {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        recipe_id: 42u32
+        category_hash: recipe_type_hash("minecraft:crafting")
+        mode: .CraftOne
+        allow_partial_ghost: false
+    })
+    let .Ok(ghost_raw) = jei_encode_ghost_set_packet(net.GhostSetC2s {
+        player_entity_id: 9u64
+        screen_id: 0u32
+        screen_rev: 0u32
+        slot_id: 0u16
+        item_hash: k_iron
+        count: 1i32
+        meta_id: 0u32
+    }) else { assert false; return }
+    let rbuf: [u8; 128] = [0u8; 128]
+
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        s.mods.clear()
+        let i: u32 = 0u32
+        while i < 1024u32 {
+            s.mods.push(marrow.ModInfo {
+                slot: i, caps_mask: 0u64, hooks_mask: 0u64,
+                traps: 0u32, enabled: false, last_us: 0u32, is_builtin: false,
+            })
+            i += 1u32
+        }
+        s.mods[0u64].hooks_mask = JEI_MOD_HOOKS_MASK
+        s.mods[0u64].enabled = true
+    })
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+        let auth_reach: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: false, cheat_enabled: false })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_reach)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+
+        // 1. Sole subscriber across 1024 slots drains ghost_set (zero-alloc scan).
+        assert !jvl_t_budget_has_other_net_c2s_mod()
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_none()
+        assert jei_load_live_snapshot().c2s_processed == 1u32
+
+        // 2. Sparse subscriber at slot 256 (first slot past the old 256 cap) yields ghost_set.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.mods[256u64].hooks_mask = JHK_HOOK_NET_C2S
+            s.mods[256u64].enabled = true
+        })
+        assert jvl_t_budget_has_other_net_c2s_mod()
+        marrow.sim_push_packet(sim, ch_xfer, 9u32, xfer_raw.view_of())
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_xfer, mut rbuf).is_none()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+        assert jei_load_live_snapshot().c2s_processed == 2u32
+
+        // 3. Subscriber at slot 1023 (highest valid slot) yields ghost_set.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.mods[256u64].enabled = false
+            s.mods[1023u64].hooks_mask = JHK_HOOK_NET_C2S
+            s.mods[1023u64].enabled = true
+        })
+        assert jvl_t_budget_has_other_net_c2s_mod()
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+        assert jei_load_live_snapshot().c2s_processed == 2u32
+
+        // 4. Both JEI (slot 300) and peer (slot 1023) above slot 255 still yield ghost_set.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.mods[0u64].enabled = false
+            s.mods[300u64].hooks_mask = JEI_MOD_HOOKS_MASK
+            s.mods[300u64].enabled = true
+        })
+        assert jvl_t_budget_has_other_net_c2s_mod()
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_some()
+        assert jei_load_live_snapshot().c2s_processed == 2u32
+
+        // 5. Disabling slot 1023 leaves JEI alone in 0..1024 (and out-of-range slot 1024 is ignored).
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.mods[1023u64].enabled = false
+            s.mods.push(marrow.ModInfo {
+                slot: 1024u32, caps_mask: 0u64, hooks_mask: JHK_HOOK_NET_C2S,
+                traps: 0u32, enabled: true, last_us: 0u32, is_builtin: false,
+            })
+        })
+        assert !jvl_t_budget_has_other_net_c2s_mod()
+        marrow.sim_push_packet(sim, ch_ghost, 9u32, ghost_raw.view_of())
+        on_net_c2s()
+        assert marrow.Net.recv(ch_ghost, mut rbuf).is_none()
+        assert jei_load_live_snapshot().c2s_processed == 3u32
+
+        on_shutdown()
+    }
+}
+
 test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
