@@ -8,7 +8,6 @@ namespace jei
 // - 1,320 vanilla synthetic recipes + compiled `MRC2` recipes across modded categories.
 // - Extended search (`@mod`, `@eio`, `@rs`, `#tag`, `-negation`, `|`, `$tooltip`, `%tab`, `&id`).
 // - Cross-mod IPC (`jei.open_category`, `jei.show_recipes`, `jei.show_uses`) with clear-on-read.
-// - `Ui.close_local_screen()` on modal/config Escape and `X` when no host vanilla screen is open.
 // - `[+]` recipe transfer (`net.JeiTransferC2sV2` on `"marrow:recipe_transfer"`), all 4 modes,
 //   and `net.JeiTransferResultS2c` red missing-slot flash on both transfer result channels.
 // - Ghost drag initiation (`Ui.drag_payload`) and `"marrow:ghost_set"` C2S emission.
@@ -740,11 +739,8 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             assert !jhk_inspect_hw_counts().modal_open
             assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool { s.gui_screen_open })
 
-            // 6. jei.show_recipes IPC + Escape while NO host screen is open gives the cursor back to the game.
+            // 6. jei.show_recipes IPC + Escape while NO host screen is open closes the modal.
             marrow.sim_set_gui_screen(sim, false, 0u32)
-            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
-                s.cursor_grabbed = false
-            })
             marrow.Save.cfg_set(JEI_CFG_SHOW_RECIPES, "minecraft:bone_meal")
             on_client_tick()
             assert marrow.Save.cfg_get(JEI_CFG_SHOW_RECIPES, "") == ""
@@ -755,12 +751,8 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
             on_input()
             assert !jhk_inspect_hw_counts().modal_open
-                assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool { s.cursor_grabbed })
 
-            // 7. jei.show_uses IPC + X button while NO host screen is open gives the cursor back to the game.
-            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
-                s.cursor_grabbed = false
-            })
+            // 7. jei.show_uses IPC + X button while NO host screen is open closes the modal.
             marrow.Save.cfg_set(JEI_CFG_SHOW_USES, "minecraft:lava_bucket")
             on_hud_2d()
             assert marrow.Save.cfg_get(JEI_CFG_SHOW_USES, "") == ""
@@ -769,12 +761,8 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             marrow.sim_click(sim, "jei.recipe.close")
             on_hud_2d()
             assert !jhk_inspect_hw_counts().modal_open
-            assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool { s.cursor_grabbed })
 
-            // 7b. Config screen Escape while NO host screen is open gives the cursor back to the game.
-        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
-            s.cursor_grabbed = false
-        })
+            // 7b. Config screen Escape while NO host screen is open closes it.
             marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "1")
             jvl_t_clear_frame(sim)
             marrow.sim_click(sim, "jei.overlay.config")
@@ -785,7 +773,6 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
             on_input()
             assert !jhk_inspect_hw_counts().config_open
-            assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool { s.cursor_grabbed })
             marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
 
             // 8. MCP1 subtype ItemView emits canonical key, id, non-zero nbt_hash, and glint.
@@ -3355,11 +3342,8 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             on_client_tick()
             marrow.sim_advance_frame(sim)
 
-            // 3d. Standalone Recipe modal (no host screen) closed via synthetic Escape closes host screen on next HUD frame.
+            // 3d. Standalone Recipe modal (no host screen) closes on synthetic Escape and stays closed on the next HUD frame.
             marrow.sim_set_gui_screen(sim, false, 0u32)
-            std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
-                s.cursor_grabbed = false
-            })
             marrow.Save.cfg_set(JEI_CFG_SHOW_RECIPES, "minecraft:oak_planks")
             on_client_tick()
             assert jhk_inspect_hw_counts().modal_open
@@ -3374,9 +3358,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             jvl_t_clear_frame_all(sim)
             on_hud_2d()
-            assert std.sync.Shared.with_mutex<marrow.SimState, bool>(sim, |mut s: marrow.SimState| -> bool {
-                s.cursor_grabbed
-            })
+            assert !jhk_inspect_hw_counts().modal_open
             marrow.sim_set_gui_screen(sim, true, 7u32)
             on_client_tick()
 

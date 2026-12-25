@@ -975,8 +975,6 @@ priv struct JhkLiveBox {
     pub esc_tap_latched: bool
     /// `client_ticks` value recorded when `esc_tap_latched` was armed.
     pub esc_tap_latched_tick: u64
-    /// Deferred `close_screen()` flag set when `on_client_tick` closes a standalone JEI modal.
-    pub pending_close_host_screen: bool
     /// `true` when the pointer hovered the wrench config button on the most recent HUD frame.
     pub config_btn_hovered: bool
     /// `true` once the current physical key press for slot 17 (`JHK_KB_CHEAT_CONFIG_BTN`) toggled cheat mode.
@@ -1199,7 +1197,6 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         last_toast_expire_ms: 0u64
         esc_tap_latched: false
         esc_tap_latched_tick: 0u64
-        pending_close_host_screen: false
         config_btn_hovered: false
         cheat_cfg_key_consumed: false
         cheat_cfg_key_code: 0u32
@@ -4765,15 +4762,6 @@ priv fn jhk_close_modals_on_screen_change(
     changed
 }
 
-priv fn jhk_close_host_if_no_vanilla_screen(
-    host_screen_open: bool,
-    other_modal_open: bool,
-) needs { marrow.Ui } {
-    if !host_screen_open && !other_modal_open {
-        let _: bool = marrow.Ui.close_local_screen()
-    }
-}
-
 /// Drops the active cross-mod `marrow.Ui.drag_payload()` onto ghost filter slot `slot_id`
 /// when its kind matches `accept_kind` (`marrow.DRAG_KIND_*`), sending `net.GhostSetC2s` on
 /// `GHOST_SET_CHANNEL` (`"marrow:ghost_set"`) and clearing the drag payload on success.
@@ -5220,7 +5208,6 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } 
             box_val.last_toast_expire_ms = 0u64
             box_val.esc_tap_latched = false
             box_val.esc_tap_latched_tick = 0u64
-            box_val.pending_close_host_screen = false
             box_val.config_btn_hovered = false
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
@@ -5597,20 +5584,6 @@ priv fn jhk_point_in_jei_surface(
     false
 }
 
-priv fn jhk_flush_pending_close_host_screen(
-    mut box_val: JhkLiveBox,
-    host_screen_open: bool,
-) needs { marrow.Ui } {
-    if box_val.pending_close_host_screen {
-        box_val.pending_close_host_screen = false
-        let any_open: bool = box_val.config_screen.open
-            || box_val.state.recipe_modal.visible
-            || box_val.state.dag_modal.visible
-            || box_val.state.active_category_hash != 0u64
-        jhk_close_host_if_no_vanilla_screen(host_screen_open, any_open)
-    }
-}
-
 priv fn jhk_try_dismiss_search_on_escape(
     mut box_val: JhkLiveBox,
     tick_stamp: u64,
@@ -5660,7 +5633,6 @@ priv fn jhk_try_dismiss_search_on_escape(
     }
     if esc_pressed && !hud_hidden && in_world && (mods & JHK_CMD_MOD_MASK) == 0u8 {
         let consumed: bool = false
-        let need_close_host: bool = false
         if allow_close_modal
             && box_val.config_screen.open
             && box_val.config_screen.listening_keybind >= 0i32
@@ -5679,13 +5651,9 @@ priv fn jhk_try_dismiss_search_on_escape(
             marrow.Ui.set_focus(0u64)
         } else if allow_close_modal && box_val.config_screen.open {
             ConfigScreenState.close_screen(mut box_val.config_screen)
-            need_close_host = !host_screen_open
-                && !(box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible)
             consumed = true
         } else if allow_close_modal && box_val.state.dag_modal.visible {
             box_val.state.dag_modal.visible = false
-            need_close_host = !host_screen_open
-                && !(box_val.state.recipe_modal.visible || box_val.config_screen.open)
             consumed = true
         } else if allow_close_modal
             && (box_val.state.active_category_hash != 0u64 || box_val.state.recipe_modal.visible)
@@ -5695,7 +5663,6 @@ priv fn jhk_try_dismiss_search_on_escape(
             box_val.last_recipe_total_pages = 0u32
             box_val.last_transfer_missing_mask = 0u64
             close_active_modal(mut box_val.state)
-            need_close_host = !host_screen_open && !box_val.config_screen.open
             consumed = true
         }
         if consumed {
@@ -5708,9 +5675,6 @@ priv fn jhk_try_dismiss_search_on_escape(
             box_val.esc_tap_latched = true
             box_val.esc_tap_latched_tick = tick_stamp
             box_val.input_mouse_captured_mask = 0u32
-            if need_close_host {
-                box_val.pending_close_host_screen = true
-            }
             jhk_cleanup_post_key_focus_and_hover(mut box_val, prev_focus, host_screen_open, in_world, hud_hidden)
             marrow.Core.cancel_event()
             if now_ms > 0u64 {
@@ -5815,9 +5779,6 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         let _: bool = jhk_save_live_snapshot_blob(box_val.snap)
                     }
                 }
-                if in_world {
-                    jhk_flush_pending_close_host_screen(mut box_val, host_screen_open)
-                }
             }
             let any_modal: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
 
@@ -5873,19 +5834,9 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         marrow.Ui.set_focus(0u64)
                     } else if box_val.config_screen.open {
                         ConfigScreenState.close_screen(mut box_val.config_screen)
-                        box_val.pending_close_host_screen = false
-                        jhk_close_host_if_no_vanilla_screen(
-                            host_screen_open,
-                            box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible,
-                        )
                         consumed = true
                     } else if box_val.state.dag_modal.visible {
                         box_val.state.dag_modal.visible = false
-                        box_val.pending_close_host_screen = false
-                        jhk_close_host_if_no_vanilla_screen(
-                            host_screen_open,
-                            box_val.state.recipe_modal.visible || box_val.config_screen.open,
-                        )
                         consumed = true
                     } else if box_val.state.active_category_hash != 0u64 || box_val.state.recipe_modal.visible {
                         box_val.state.active_category_hash = 0u64
@@ -5893,8 +5844,6 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         box_val.last_recipe_total_pages = 0u32
                         box_val.last_transfer_missing_mask = 0u64
                         close_active_modal(mut box_val.state)
-                        box_val.pending_close_host_screen = false
-                        jhk_close_host_if_no_vanilla_screen(host_screen_open, box_val.config_screen.open)
                         consumed = true
                     }
                 }
@@ -7390,7 +7339,6 @@ priv fn jhk_apply_sdk_action(
     mut box_val: JhkLiveBox,
     act: JeiGuiSdkAction,
     out_query: str,
-    host_screen_open: bool,
     search_refocus_clicked: bool,
     cheat_cfg_active: bool,
 ) -> (bool, bool) needs { marrow.Ui, marrow.WorldRead, marrow.Save } {
@@ -7493,10 +7441,6 @@ priv fn jhk_apply_sdk_action(
                 profile_changed = true
             } else if box_val.config_screen.open {
                 ConfigScreenState.close_screen(mut box_val.config_screen)
-                jhk_close_host_if_no_vanilla_screen(
-                    host_screen_open,
-                    box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible,
-                )
                 changed = true
             } else {
                 jhk_sync_config_from_state(mut box_val)
@@ -7759,10 +7703,6 @@ priv fn jhk_apply_sdk_action(
             box_val.recipe_modal_page = 0u32
             box_val.last_recipe_total_pages = 0u32
             box_val.last_transfer_missing_mask = 0u64
-            jhk_close_host_if_no_vanilla_screen(
-                host_screen_open,
-                box_val.config_screen.open || box_val.state.dag_modal.visible,
-            )
             changed = true
         }
     }
@@ -8076,7 +8016,6 @@ priv fn jhk_render_hud_frame(
         mut box_val,
         act,
         out_query,
-        host_screen_open,
         search_refocus_clicked,
         cheat_cfg_active,
     )
@@ -8168,10 +8107,6 @@ priv fn jhk_render_hud_frame(
         )
         if dact.close_clicked {
             box_val.state.dag_modal.visible = false
-            jhk_close_host_if_no_vanilla_screen(
-                host_screen_open,
-                box_val.state.recipe_modal.visible || box_val.config_screen.open,
-            )
             changed = true
         } else {
             if dact.selected_multiplier > 0i64 {
@@ -8266,10 +8201,6 @@ priv fn jhk_render_hud_frame(
         }
         if cact.close_requested {
             ConfigScreenState.close_screen(mut box_val.config_screen)
-            jhk_close_host_if_no_vanilla_screen(
-                host_screen_open,
-                box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible,
-            )
             changed = true
         }
     }
@@ -8477,7 +8408,6 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
                     let _: bool = jhk_save_live_snapshot_blob(box_val.snap)
                 }
             }
-            jhk_flush_pending_close_host_screen(mut box_val, host_screen_open)
             if jhk_is_hud_idle_hidden(
                 box_val.state.state.visible,
                 box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible,
@@ -9069,7 +8999,6 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
             box_val.sources_vcat_checked_tick = 0u64
             box_val.esc_tap_latched = false
             box_val.esc_tap_latched_tick = 0u64
-            box_val.pending_close_host_screen = false
             box_val.config_btn_hovered = false
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
