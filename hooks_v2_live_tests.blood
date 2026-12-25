@@ -2744,7 +2744,13 @@ test "jei_v2_container_creative_screen_search_and_3d_input_contracts" {
         assert jvl_t_find_excl_by_id(sim, "jei.overlay.excl").is_some()
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
 
-        // Marrow container screen (gui_screen_id != 0) stays visible even when ui.mc_container_screen = "0".
+        // Reserved built-in runtime screens (0xFF00+, e.g. Workbench 0xFF01) suppress JEI with 0 allocs.
+        marrow.sim_set_gui_screen(sim, true, 0xFF01u32)
+        jvl_t_clear_frame_all(sim)
+        jvl_t_budget_hud_2d()
+        assert jvl_t_total_emitted(sim) == (0u64, 0u64)
+
+        // Marrow container screen (gui_screen_id != 0 and < 0xFF00) stays visible even when ui.mc_container_screen = "0".
         marrow.sim_set_gui_screen(sim, true, 10u32)
         jvl_t_clear_frame_all(sim)
         on_hud_2d()
