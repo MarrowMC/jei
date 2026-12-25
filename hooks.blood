@@ -142,6 +142,8 @@ priv const JHK_MC_CONTAINER_SCREEN_CFG_KEY: str = "ui.mc_container_screen"
 priv const JHK_MC_CREATIVE_SCREEN_CFG_KEY: str = "ui.mc_creative_screen"
 priv const JHK_MC_CREATIVE_SEARCH_CFG_KEY: str = "ui.mc_creative_search"
 priv const JHK_MARROW_SCREEN_OPEN_CFG_KEY: str = "ui.marrow_screen_open"
+/// Lowest `MarrowScreen` ID reserved for built-in runtime screens (matches `runtime.BUILTIN_SCREEN_MIN`).
+priv const JHK_BUILTIN_SCREEN_MIN: u32 = 0xFF00u32
 priv const JHK_BG_STYLE_CFG_KEY: str = "jei.bg_style"
 
 priv const JHK_VANILLA_INV_W: f32 = 176.0f32
@@ -1555,7 +1557,11 @@ priv fn jhk_is_marrow_screen_open_ex(
     self_modal: marrow.Rect,
     self_cfg: marrow.Rect,
 ) -> bool needs { marrow.Core, marrow.Ui } {
-    if marrow.Ui.gui_screen_id() != 0u32 {
+    let sid: u32 = marrow.Ui.gui_screen_id()
+    if sid >= JHK_BUILTIN_SCREEN_MIN {
+        return false
+    }
+    if sid != 0u32 {
         return true
     }
     let ms_raw: str = marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")
@@ -1582,6 +1588,7 @@ priv fn jhk_is_hud_suppressed_with(
 ) -> bool needs { marrow.Core, marrow.Ui } {
     if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_HUD_HIDDEN_CFG_KEY, ""))
         || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_PAUSE_SCREEN_CFG_KEY, ""))
+        || marrow.Ui.gui_screen_id() >= JHK_BUILTIN_SCREEN_MIN
     {
         return true
     }
