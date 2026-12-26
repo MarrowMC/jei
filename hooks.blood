@@ -4368,12 +4368,52 @@ priv fn jhk_queue_bookmark_recipe_transfer(mut box_val: JhkLiveBox, hovered: u64
     queued > 0u32
 }
 
+/// Returns `true` when vanilla's `CreativeModeInventoryScreen` is the active client screen.
+/// Vanilla 26.4.1 `ClientPacketListener.handleSetCursorItem` ignores cursor-item packets while
+/// that screen is open, so mouse-pickup cheat-give requests must target `.Inventory` instead.
+@budget(max_heap_allocs: 0)
+priv fn jhk_is_creative_inventory_screen() -> bool needs { marrow.Core, marrow.Ui } {
+    if marrow.Ui.menu_screen_info() is .Some(si) {
+        if (si.flags & marrow.MENU_SCREEN_FLAG_MARROW_SCREEN) != 0u32 {
+            return false
+        }
+        if (si.flags & marrow.MENU_SCREEN_FLAG_CREATIVE) != 0u32 {
+            return true
+        }
+    }
+    if jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "")) {
+        return false
+    }
+    jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_CREATIVE_SCREEN_CFG_KEY, ""))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_effective_client_give_mode(configured: GiveMode) -> GiveMode needs { marrow.Core, marrow.Ui } {
+    if configured == .MousePickup && jhk_is_creative_inventory_screen() {
+        .Inventory
+    } else {
+        configured
+    }
+}
+
 priv fn jhk_queue_cheat_give(
     mut box_val: JhkLiveBox,
     item_key: u64,
     meta_hash: u64,
     count: i64,
     hotbar_slot: Option<u8>,
+) -> bool {
+    let mode: GiveMode = box_val.config.give_mode
+    jhk_queue_cheat_give_with_mode(mut box_val, item_key, meta_hash, count, hotbar_slot, mode)
+}
+
+priv fn jhk_queue_cheat_give_with_mode(
+    mut box_val: JhkLiveBox,
+    item_key: u64,
+    meta_hash: u64,
+    count: i64,
+    hotbar_slot: Option<u8>,
+    give_mode: GiveMode,
 ) -> bool {
     if item_key == 0u64 || count <= 0i64 {
         return false
@@ -4457,13 +4497,18 @@ priv fn jhk_queue_cheat_give(
         }
         return false
     }
-    if eff_meta != 0u32 || eff_kind != content.RES_KIND_ITEM || box_val.config.give_mode == .MousePickup {
-        let base_req: CheatGiveRequest = CheatGiveRequest.new(key, count, box_val.config.give_mode)
+    if eff_meta != 0u32 || eff_kind != content.RES_KIND_ITEM || give_mode == .MousePickup {
+        let base_req: CheatGiveRequest = CheatGiveRequest.new(key, count, give_mode)
         let typed: CheatGiveRequest = CheatGiveRequest.with_subtype(base_req, eff_kind, eff_meta)
         box_val.pending_give_ex.push(CheatGiveRequest.clamped(typed, hint_max))
         return true
     }
-    jh_queue_utility(mut box_val.state, UtilityAction.GiveItem(key, count))
+    let clamped_count: i64 = if hint_max > 0u8 && count > hint_max.to_i64() {
+        hint_max.to_i64()
+    } else {
+        count
+    }
+    jh_queue_utility(mut box_val.state, UtilityAction.GiveItem(key, clamped_count))
     true
 }
 
@@ -4843,11 +4888,13 @@ priv fn jhk_dispatch_cfg_keybinds(
                         }
                     } else if i == JHK_KB_CHEAT_ONE {
                         if gui_active && jh_cheat_enabled(box_val.state) && hovered != 0u64 {
-                            let _: bool = jhk_queue_cheat_give(mut box_val, lookup, 0u64, 1i64, .None)
+                            let mode: GiveMode = jhk_effective_client_give_mode(box_val.config.give_mode)
+                            let _: bool = jhk_queue_cheat_give_with_mode(mut box_val, lookup, 0u64, 1i64, .None, mode)
                         }
                     } else if i == JHK_KB_CHEAT_STACK {
                         if gui_active && jh_cheat_enabled(box_val.state) && hovered != 0u64 {
-                            let _: bool = jhk_queue_cheat_give(mut box_val, lookup, 0u64, JHK_MAX_STACK_SIZE, .None)
+                            let mode: GiveMode = jhk_effective_client_give_mode(box_val.config.give_mode)
+                            let _: bool = jhk_queue_cheat_give_with_mode(mut box_val, lookup, 0u64, JHK_MAX_STACK_SIZE, .None, mode)
                         }
                     } else if i == JHK_KB_TOGGLE_EDIT {
                         let _: bool = toggle_edit_mode(mut box_val.state)
@@ -5552,6 +5599,19 @@ priv fn jhk_authorize_op_utility(
     }
 }
 
+@budget(max_heap_allocs: 0)
+priv fn jhk_creative_lacks_cursor_menu(open_menu: Option<marrow.PlayerOpenMenu>) -> bool {
+    // Vanilla 26.4.1 ClientPacketListener.handleSetCursorItem drops
+    // ClientboundSetCursorItemPacket while CreativeModeInventoryScreen is open
+    // (only sp.inventoryMenu, containerId 0), and creative slot clicks never clear
+    // server-side inventoryMenu.carried. Non-player vanilla containers (containerId != 0)
+    // and server-tracked MarrowScreens are not CreativeModeInventoryScreen and still sync.
+    match open_menu {
+        .None => true,
+        .Some(m) => m.is_vanilla_container && m.screen_id == 0u16,
+    }
+}
+
 priv fn jhk_apply_cheat_give_v2(
     cat: JeiCatalog,
     sender_id: u32,
@@ -5580,7 +5640,26 @@ priv fn jhk_apply_cheat_give_v2(
         }
     }
     let hint_max: u8 = jhk_catalog_max_stack(cat, req.key, req.meta_id)
-    apply_cheat_give(sender_id, req, hint_max, caller, policy)
+    let eff_req: CheatGiveRequest = if req.target == .MousePickup
+        && caller.is_creative
+        && jhk_creative_lacks_cursor_menu(marrow.WorldRead.player_open_menu(sender_id))
+    {
+        // Keep MousePickup's single-stack count bound before routing to inventory slots 0..36.
+        let lim: i64 = ut_resolve_give_max_stack(sender_id, req.key, req.meta_id, hint_max)
+        if req.count > lim {
+            return .InvalidRequest
+        }
+        CheatGiveRequest {
+            kind: req.kind
+            key: req.key
+            meta_id: req.meta_id
+            count: req.count
+            target: .Inventory
+        }
+    } else {
+        req
+    }
+    apply_cheat_give(sender_id, eff_req, hint_max, caller, policy)
 }
 
 priv fn jhk_record_utility_outcome(
@@ -7997,7 +8076,7 @@ priv fn jhk_apply_sdk_action(
     out_query: str,
     search_refocus_clicked: bool,
     cheat_cfg_active: bool,
-) -> (bool, bool) needs { marrow.Ui, marrow.WorldRead, marrow.Save } {
+) -> (bool, bool) needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Save } {
     let changed: bool = false
     let profile_changed: bool = false
     match act.kind {
@@ -8025,7 +8104,8 @@ priv fn jhk_apply_sdk_action(
         .CheatItem => {
             if act.target_key != 0u64 {
                 let amt: i64 = if act.max { JHK_MAX_STACK_SIZE } else { 1i64 }
-                if jhk_queue_cheat_give(mut box_val, act.target_key, act.meta_hash, amt, .None) {
+                let mode: GiveMode = jhk_effective_client_give_mode(box_val.config.give_mode)
+                if jhk_queue_cheat_give_with_mode(mut box_val, act.target_key, act.meta_hash, amt, .None, mode) {
                     changed = true
                 }
             }

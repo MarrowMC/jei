@@ -305,12 +305,17 @@ test "utility_jut2_hardening_kinds_meta_max_stack_occupancy_and_faults" {
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT))
 
-        // 4. Never overwrite existing non-empty carried or hotbar stacks.
+        // 4. MousePickup merges matching (key, meta_id) and returns CursorOccupied without overwriting
+        //    different items/subtypes; hotbar never overwrites an occupied slot.
         assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 7i64, .MousePickup), 64u8, op, policy) == .None
-        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 1i64, .MousePickup), 16u8, op, policy) == .InvalidRequest
-        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 1i64, .MousePickup), 16u8, op, policy) == .CursorOccupied
+        let iron_meta: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_iron, 1i64, .MousePickup), content.RES_KIND_ITEM, 9u32,
+        )
+        assert apply_cheat_give(pid, iron_meta, 64u8, op, policy) == .CursorOccupied
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .None
         let cur_sh: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT)
-        assert cur_sh.key.bits == k_iron && cur_sh.amount == 7i64
+        assert cur_sh.key.bits == k_iron && cur_sh.amount == 8i64 && cur_sh.aux_val == 0u64
 
         assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_iron, 5i64, 2u8), 64u8, op, policy) == .None
         assert apply_cheat_give(pid, CheatGiveRequest.to_hotbar(k_pearl, 1i64, 2u8), 16u8, op, policy) == .InvalidRequest
@@ -351,7 +356,7 @@ test "utility_jut2_hardening_kinds_meta_max_stack_occupancy_and_faults" {
         // 6. Faulted set_carried and mid-loop set_player_slot fail cleanly and roll back earlier writes.
         marrow.sim_set_faults(s, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
         assert apply_delete_carried(pid, op, policy) == .InvalidRequest
-        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 7i64
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 8i64
         assert apply_delete_carried(pid, op, policy) == .None
 
         marrow.sim_set_faults(s, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
@@ -747,12 +752,18 @@ test "utility_live_auth_matrix_and_multiplayer_hardening" {
         assert fb_air[2u64] == (pid_op, .Some(.InvalidRequest))
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_op, 2u16))
 
-        // 2. Creative non-OP (perm_level 0) may give plain items (JUP1 and JUT2) and trash cursor.
+        // 2. Creative non-OP (perm_level 0) may give plain items (JUP1 and JUT2) and trash cursor
+        //    (with a non-player vanilla container open so MousePickup exercises slot 41).
+        assert marrow.sim_set_player_open_menu(sim, pid_cr, .Some(marrow.PlayerOpenMenu {
+            owner_mod_hash: 0u64, screen_id: 3u16, is_vanilla_container: true, has_pos: true,
+            dim: 0i32, x: 1i32, y: 64i32, z: 1i32, session_gen: 1u32,
+        }))
         marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_dia, 4i64))))
         marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.to_hotbar(k_stone, 8i64, 2u8)))
         marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 1i64, .MousePickup)))
         marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(2u32, .TrashCursor)))
         on_net_c2s()
+        assert marrow.sim_set_player_open_menu(sim, pid_cr, .None)
         assert marrow.WorldRead.player_slot_get(pid_cr, 0u16).amount == 4i64
         assert marrow.WorldRead.player_slot_get(pid_cr, 2u16).amount == 8i64
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, UTILITY_PLAYER_CARRIED_SLOT))
@@ -935,7 +946,7 @@ test "utility_feedback_channel_drained_on_net_s2c_and_malformed_ignored" {
         let long3: [u8; 3] = [3u8, 0u8, 0u8]
         let long32: [u8; 32] = [3u8; 32]
         let bad_pad: [u8; 2] = [3u8, 1u8]
-        let bad_code: [u8; 2] = [7u8, 0u8]
+        let bad_code: [u8; 2] = [8u8, 0u8]
         let bad_max: [u8; 2] = [255u8, 0u8]
         marrow.sim_push_packet(sim, ch_fb, 0u32, empty)
         marrow.sim_push_packet(sim, ch_fb, 0u32, short1)
@@ -1005,6 +1016,331 @@ test "utility_feedback_channel_drained_on_net_s2c_and_malformed_ignored" {
         on_net_s2c()
         assert jei_load_live_snapshot().s2c_processed == 4u32 + total
         assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+
+        on_shutdown()
+    }
+}
+
+priv fn ut_t_set_client_menu_flags(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    container_id: i32,
+    screen_gen: u64,
+    flags: u32,
+) {
+    let no_stacks: [marrow.StackHandle; 1] = [marrow.stack_handle_empty()]
+    let no_data: [i32; 0] = []
+    let metas: [marrow.MenuSlotMeta; 1] = [marrow.menu_slot_meta_empty()]
+    marrow.sim_set_menu(sim, 0u64, container_id, 1i32, 0u32, no_stacks, marrow.stack_handle_empty(), no_data)
+    let sinfo: marrow.MenuScreenInfo = marrow.menu_screen_info_empty()
+    sinfo.screen_gen = screen_gen
+    sinfo.container_id = container_id
+    sinfo.left_pos = 100i32
+    sinfo.top_pos = 60i32
+    sinfo.image_width = 176i32
+    sinfo.image_height = 166i32
+    sinfo.flags = flags
+    marrow.sim_set_menu_screen_meta(sim, sinfo, metas)
+}
+
+priv fn ut_t_take_one_sent(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    want_ch: u64,
+) -> Vec<u8> {
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<u8>>(
+        sim,
+        |mut s: marrow.SimState| -> Vec<u8> {
+            assert s.sent.len() == 1u64
+            assert s.sent[0u64].channel == want_ch
+            let out: Vec<u8> = Vec.with_capacity<u8>(s.sent[0u64].payload.len())
+            let i: u64 = 0u64
+            while i < s.sent[0u64].payload.len() {
+                out.push(s.sent[0u64].payload[i])
+                i += 1u64
+            }
+            s.sent.clear()
+            out
+        },
+    )
+}
+
+test "utility_mouse_pickup_creative_inventory_fallback_client_and_server" {
+    // Part A: Server-side routing (handles stale/direct JUT2 MousePickup packets).
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+
+    let origin: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 }
+    let pid_cr_op: u32 = 31u32
+    let pid_cr: u32 = 32u32
+    let pid_sv_op: u32 = 33u32
+    let _ = marrow.sim_add_player(sim, pid_cr_op, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_cr, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_sv_op, 0i32, origin)
+
+    marrow.sim_set_player_perm_level(sim, pid_cr_op, 2u8)
+    ut_t_set_mode(sim, pid_cr_op, marrow.GAME_MODE_CREATIVE)
+    marrow.sim_set_player_perm_level(sim, pid_cr, 0u8)
+    ut_t_set_mode(sim, pid_cr, marrow.GAME_MODE_CREATIVE)
+    marrow.sim_set_player_perm_level(sim, pid_sv_op, 2u8)
+    ut_t_set_mode(sim, pid_sv_op, marrow.GAME_MODE_SURVIVAL)
+
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let k_cane: u64 = content.canonical_item_hash("minecraft", "sugar_cane")
+    let k_dia: u64 = content.canonical_item_hash("minecraft", "diamond")
+    let k_cmd: u64 = content.canonical_item_hash("minecraft", "command_block")
+    let k_pearl: u64 = content.canonical_item_hash("minecraft", "ender_pearl")
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // 1. Creative OP with no open menu (CreativeModeInventoryScreen): repeated MousePickup
+        //    clicks route into inventory slots 0..36 and NEVER strand an item on slot 41.
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 1i64, .MousePickup)))
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 1i64, .MousePickup)))
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 3i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 0u16).key.bits == k_cane
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 0u16).amount == 2i64
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 1u16).key.bits == k_dia
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 1u16).amount == 3i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr_op, UTILITY_PLAYER_CARRIED_SLOT))
+        assert ut_t_take_feedback(sim, ch_fb).len() == 0u64
+
+        // Creative OP with vanilla container_id == 0 (inventoryMenu) also routes to .Inventory.
+        assert marrow.sim_set_player_open_menu(sim, pid_cr_op, .Some(marrow.PlayerOpenMenu {
+            owner_mod_hash: 0u64, screen_id: 0u16, is_vanilla_container: true, has_pos: false,
+            dim: 0i32, x: 0i32, y: 0i32, z: 0i32, session_gen: 1u32,
+        }))
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 5i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 0u16).amount == 7i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr_op, UTILITY_PLAYER_CARRIED_SLOT))
+
+        // Over-stack MousePickup (> max_stack) stays rejected as InvalidRequest even when routed.
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 65i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 0u16).amount == 7i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr_op, 2u16))
+        let fb_over: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_over.len() == 1u64 && fb_over[0u64] == (pid_cr_op, .Some(.InvalidRequest))
+
+        // 2. Creative non-OP in Creative Inventory routes plain MousePickup to .Inventory,
+        //    and #37 security guards still block meta_id != 0 and operator-only items.
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 2i64, .MousePickup)))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_cane, 1i64, .MousePickup), content.RES_KIND_ITEM, 1u32,
+        )))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.new(k_cmd, 1i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr, 0u16).amount == 2i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, 1u16))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, UTILITY_PLAYER_CARRIED_SLOT))
+        let fb_sec: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_sec.len() == 2u64
+        assert fb_sec[0u64] == (pid_cr, .Some(.InsufficientPerm))
+        assert fb_sec[1u64] == (pid_cr, .Some(.InsufficientPerm))
+
+        // 3. Creative player with a Chest open (vanilla container_id != 0) keeps .MousePickup.
+        assert marrow.sim_set_player_open_menu(sim, pid_cr_op, .Some(marrow.PlayerOpenMenu {
+            owner_mod_hash: 0u64, screen_id: 7u16, is_vanilla_container: true, has_pos: true,
+            dim: 0i32, x: 2i32, y: 64i32, z: 2i32, session_gen: 2u32,
+        }))
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 4i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr_op, 0u16).amount == 7i64
+        let chest_cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid_cr_op, UTILITY_PLAYER_CARRIED_SLOT)
+        assert chest_cur.key.bits == k_cane && chest_cur.amount == 4i64
+
+        // 4. Creative player with a server-tracked MarrowScreen (even screen_id == 0) keeps .MousePickup.
+        assert marrow.WorldWrite.set_carried(pid_cr_op, marrow.stack_handle_empty())
+        assert marrow.sim_set_player_open_menu(sim, pid_cr_op, .Some(marrow.PlayerOpenMenu {
+            owner_mod_hash: prim.id_hash_full("enderio"), screen_id: 0u16, is_vanilla_container: false, has_pos: true,
+            dim: 0i32, x: 3i32, y: 64i32, z: 3i32, session_gen: 3u32,
+        }))
+        marrow.sim_push_packet(sim, ch_u, pid_cr_op, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 2i64, .MousePickup)))
+        on_net_c2s()
+        let ms_cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid_cr_op, UTILITY_PLAYER_CARRIED_SLOT)
+        assert ms_cur.key.bits == k_dia && ms_cur.amount == 2i64
+
+        // 5. Survival OP in InventoryScreen (player_open_menu == .None) keeps .MousePickup.
+        marrow.sim_push_packet(sim, ch_u, pid_sv_op, encode_cheat_give_packet(CheatGiveRequest.new(k_cane, 6i64, .MousePickup)))
+        on_net_c2s()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_sv_op, 0u16))
+        let sv_cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid_sv_op, UTILITY_PLAYER_CARRIED_SLOT)
+        assert sv_cur.key.bits == k_cane && sv_cur.amount == 6i64
+
+        on_shutdown()
+    }
+
+    // Part B: Client-side click & keybind routing under MENU_SCREEN_FLAG_CREATIVE / ui.mc_creative_screen.
+    let csim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jlp_t_boot_sim()
+    defer marrow.sim_close(move csim)
+    provide { marrow.SimHost(csim) } {
+        jhk_inspect_set_keybind(16u64, marrow.KEY_M, 0u8)
+        jlp_t_tap_key(csim, marrow.KEY_M, 0u8)
+        jhk_inspect_set_give_mode(.MousePickup, false)
+        jhk_inspect_set_resource_id_search(.RequirePrefix)
+        jhk_inspect_set_search_query("&minecraft:diamond")
+        jvl_t_clear_frame_all(csim)
+        on_hud_2d()
+
+        // 1. MENU_SCREEN_FLAG_CREATIVE -> client sends .Inventory (JUP1 GiveItem) directly.
+        jvl_t_set_screen_flags(csim, "0", "0", "1", "0", "0", "0")
+        ut_t_set_client_menu_flags(csim, 0i32, 10u64, marrow.MENU_SCREEN_FLAG_CREATIVE)
+        assert jhk_effective_client_give_mode(.MousePickup) == .Inventory
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(csim, |mut s: marrow.SimState| { s.sent.clear() })
+        jvl_t_clear_frame_all(csim)
+        marrow.sim_click(csim, "jei.overlay.slot.0")
+        on_hud_2d()
+        let raw_cr: Vec<u8> = ut_t_take_one_sent(csim, ch_u)
+        assert raw_cr.len() == UTILITY_PKT_BYTES
+        let .Some(pkt_cr) = UtilityPacket.decode(raw_cr.view_of()) else { assert false; return }
+        assert pkt_cr.action == .GiveItem(k_dia, 1i64)
+
+        // Subtype (meta_id != 0) under Creative Inventory also sends JUT2 with target == .Inventory,
+        // and plain stack give clamps count to catalog max_stack (e.g. 16 for ender pearl).
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let box_val: JhkLiveBox = move slot
+            let no_tags: [str; 0] = []
+            let mp: CatalogMeta = CatalogMeta.empty()
+            mp.max_stack = 16u8
+            if JeiCatalog.find_by_key(box_val.state.catalog, k_pearl) is .Some(pi) {
+                assert JeiCatalog.set_meta(mut box_val.state.catalog, pi, mp)
+            } else {
+                let _ = JeiCatalog.add_uid_with_meta(
+                    mut box_val.state.catalog, IngredientUid.item(k_pearl, 0u32),
+                    "Ender Pearl", "minecraft", "", no_tags, false, mp,
+                )
+            }
+            JeiCatalog.build(mut box_val.state.catalog)
+            let eff: GiveMode = jhk_effective_client_give_mode(box_val.config.give_mode)
+            assert eff == .Inventory
+            assert jhk_queue_cheat_give_with_mode(mut box_val, k_dia, 42u64, 1i64, .None, eff)
+            assert box_val.pending_give_ex.len() == 1u64
+            assert box_val.pending_give_ex[0u64].target == .Inventory
+            assert box_val.pending_give_ex[0u64].meta_id == 42u32
+            box_val.pending_give_ex.clear()
+            assert jhk_queue_cheat_give_with_mode(mut box_val, k_pearl, 0u64, JHK_MAX_STACK_SIZE, .None, eff)
+            assert box_val.state.pending_utility.len() == 1u64
+            assert box_val.state.pending_utility[0u64].action == .GiveItem(k_pearl, 16i64)
+            box_val.state.pending_utility.clear()
+            jhk_release_live_box(handle, persisted, move box_val)
+        } else {
+            assert false
+        }
+
+        // 2. ui.mc_creative_screen == "1" (before MMS1 updates) also selects .Inventory.
+        ut_t_set_client_menu_flags(csim, 0i32, 11u64, 0u32)
+        jvl_t_set_screen_flags(csim, "0", "0", "1", "1", "0", "0")
+        assert jhk_effective_client_give_mode(.MousePickup) == .Inventory
+
+        // 3. Survival InventoryScreen (MENU_SCREEN_FLAG_INVENTORY_SCREEN) and Chest keep .MousePickup.
+        jvl_t_set_screen_flags(csim, "0", "0", "1", "0", "0", "0")
+        ut_t_set_client_menu_flags(csim, 0i32, 12u64, marrow.MENU_SCREEN_FLAG_INVENTORY_SCREEN)
+        assert jhk_effective_client_give_mode(.MousePickup) == .MousePickup
+        ut_t_set_client_menu_flags(csim, 5i32, 13u64, 0u32)
+        assert jhk_effective_client_give_mode(.MousePickup) == .MousePickup
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(csim, |mut s: marrow.SimState| { s.sent.clear() })
+        jvl_t_clear_frame_all(csim)
+        marrow.sim_click(csim, "jei.overlay.slot.0")
+        on_hud_2d()
+        let raw_chest: Vec<u8> = ut_t_take_one_sent(csim, ch_u)
+        assert raw_chest.len() == UTILITY_GIVE_EX_BYTES
+        let .Some(dec_chest) = decode_cheat_give_packet(raw_chest.view_of()) else { assert false; return }
+        assert dec_chest.target == .MousePickup && dec_chest.key == k_dia
+
+        // 4. MarrowScreen (MENU_SCREEN_FLAG_MARROW_SCREEN) keeps .MousePickup even if creative cfg is stale.
+        jvl_t_set_screen_flags(csim, "0", "0", "0", "1", "0", "1")
+        ut_t_set_client_menu_flags(csim, 0i32, 14u64, marrow.MENU_SCREEN_FLAG_MARROW_SCREEN)
+        assert jhk_effective_client_give_mode(.MousePickup) == .MousePickup
+
+        on_shutdown()
+    }
+}
+
+test "utility_mouse_pickup_stacks_matching_and_reports_cursor_occupied" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+
+    let pid: u32 = 41u32
+    let _ = marrow.sim_add_player(sim, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    marrow.sim_set_player_perm_level(sim, pid, 2u8)
+    ut_t_set_mode(sim, pid, marrow.GAME_MODE_SURVIVAL)
+
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let k_iron: u64 = content.canonical_item_hash("minecraft", "iron_ingot")
+    let k_pearl: u64 = content.canonical_item_hash("minecraft", "ender_pearl")
+    let k_custom: u64 = content.canonical_item_hash("testmod", "bulk_gem")
+    let op: CheatCallerContext = CheatCallerContext {
+        perm_level: 2u8, cheat_enabled: true, is_creative: false, has_give_perm: true,
+    }
+    let policy: ServerCheatPolicy = ServerCheatPolicy.defaults()
+    let rbuf: [u8; 16] = [0u8; 16]
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // 1. Same item stacks cleanly and clamps at max_stack (64) without overflow.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 10i64, .MousePickup), 64u8, op, policy) == .None
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 5i64, .MousePickup), 64u8, op, policy) == .None
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 15i64
+        // Requesting 64 when holding 15 tops up to 64 (not 79).
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 64i64, .MousePickup), 64u8, op, policy) == .None
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 64i64
+        // Already full -> CursorOccupied, stack preserved.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 1i64, .MousePickup), 64u8, op, policy) == .CursorOccupied
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 64i64
+        // Over-limit request (> max_stack) still returns InvalidRequest.
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_iron, 65i64, .MousePickup), 64u8, op, policy) == .InvalidRequest
+
+        // 2. Respects slot-41 player_item_details max_stack (16 for ender pearl).
+        assert marrow.WorldWrite.set_carried(pid, marrow.StackHandle {
+            key: resource.key_from_bits(k_pearl), amount: 12i64, aux_val: 0u64,
+        })
+        marrow.sim_set_player_item_details(sim, pid, UTILITY_PLAYER_CARRIED_SLOT, utt_details_with_max_stack(16u32))
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 10i64, .MousePickup), 64u8, op, policy) == .None
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 16i64
+        assert apply_cheat_give(pid, CheatGiveRequest.new(k_pearl, 1i64, .MousePickup), 64u8, op, policy) == .CursorOccupied
+
+        // 3. Preserves meta_id and respects 99 hard cap; rejects mismatched meta_id.
+        assert marrow.WorldWrite.set_carried(pid, marrow.StackHandle {
+            key: resource.key_from_bits(k_custom), amount: 60i64, aux_val: 77u64,
+        })
+        marrow.sim_set_player_item_details(sim, pid, UTILITY_PLAYER_CARRIED_SLOT, utt_details_with_max_stack(150u32))
+        let r_diff_meta: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_custom, 1i64, .MousePickup), content.RES_KIND_ITEM, 78u32,
+        )
+        assert apply_cheat_give(pid, r_diff_meta, 64u8, op, policy) == .CursorOccupied
+        let r_same_meta: CheatGiveRequest = CheatGiveRequest.with_subtype(
+            CheatGiveRequest.new(k_custom, 50i64, .MousePickup), content.RES_KIND_ITEM, 77u32,
+        )
+        // Faulted set_carried during merge returns InvalidRequest and preserves the held 60.
+        marrow.sim_set_faults(sim, marrow.SimFaultConfig { mask: marrow.SIM_FAULT_SET_CARRIED, skip: 0u16, count: 1u16 })
+        assert apply_cheat_give(pid, r_same_meta, 64u8, op, policy) == .InvalidRequest
+        marrow.sim_clear_faults(sim)
+        assert marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT).amount == 60i64
+        assert apply_cheat_give(pid, r_same_meta, 64u8, op, policy) == .None
+        let merged: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT)
+        assert merged.key.bits == k_custom && merged.amount == 99i64 && merged.aux_val == 77u64
+        assert apply_cheat_give(pid, r_same_meta, 64u8, op, policy) == .CursorOccupied
+
+        // 4. End-to-end C2S different-item MousePickup -> S2C CursorOccupied (code 7) -> clear toast.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.sent.clear() })
+        marrow.sim_push_packet(sim, ch_u, pid, encode_cheat_give_packet(CheatGiveRequest.new(k_iron, 1i64, .MousePickup)))
+        on_net_c2s()
+        // Held stack is never voided or replaced.
+        let still: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT)
+        assert still.key.bits == k_custom && still.amount == 99i64 && still.aux_val == 77u64
+        let wire_fb: Vec<u8> = ut_t_take_one_sent(sim, ch_fb)
+        assert wire_fb.len() == 2u64 && wire_fb[0u64] == 7u8 && wire_fb[1u64] == 0u8
+        assert decode_cheat_feedback_packet(wire_fb.view_of()) == .Some(.CursorOccupied)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, wire_fb.view_of())
+        on_net_s2c()
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+        assert jhk_inspect_toast() == UTILITY_CHAT_ERR_CURSOR_OCCUPIED
 
         on_shutdown()
     }

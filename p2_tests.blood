@@ -415,12 +415,14 @@ test "cheat give packets round trip every target and reject reserved bytes and h
         validate_cheat_give_packet(p_cur, p2_caller(0u8, false, false), ServerCheatPolicy.op_only())
     assert st_403 == 403u16 && deny_r == .InsufficientPerm
     assert CheatDenyReason.status_code(.InvalidRequest) == 400u16
+    assert CheatDenyReason.status_code(.CursorOccupied) == 400u16
 
     let fb: [u8; 2] = encode_cheat_feedback_packet(.RequiresCreative)
     assert decode_cheat_feedback_packet(fb) == .Some(.RequiresCreative)
     fb[1u64] = 1u8
     assert decode_cheat_feedback_packet(fb) is .None
-    assert decode_cheat_feedback_packet([7u8, 0u8]) is .None
+    assert decode_cheat_feedback_packet([7u8, 0u8]) == .Some(.CursorOccupied)
+    assert decode_cheat_feedback_packet([8u8, 0u8]) is .None
 }
 
 test "dropping a carried item on the panel deletes it only with cheat permission" {

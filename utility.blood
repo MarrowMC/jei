@@ -658,6 +658,9 @@ pub const UTILITY_CHAT_ERR_NO_GIVE: str = "JEI cheat mode requires /give permiss
 /// Chat feedback shown when a utility/cheat request has invalid parameters.
 pub const UTILITY_CHAT_ERR_INVALID_REQ: str = "JEI cheat request was rejected because its parameters are invalid."
 
+/// Chat feedback shown when mouse-pickup cheat-give cannot stack into the carried cursor item.
+pub const UTILITY_CHAT_ERR_CURSOR_OCCUPIED: str = "Cursor is full or holds a different item. Put it down first."
+
 /// Tooltip label displayed when hovering the JEI panel while carrying an item in cheat mode.
 pub const UTILITY_DELETE_ITEM_TOOLTIP: str = "Delete Item"
 
@@ -1051,9 +1054,11 @@ pub enum CheatDenyReason {
     RequiresGivePerm
     /// Request payload or parameters failed validation.
     InvalidRequest
+    /// Mouse-pickup target cannot merge into the item already held on the cursor.
+    CursorOccupied
 }
 
-/// Converts `reason` to its compact wire discriminator byte (`0..=6`).
+/// Converts `reason` to its compact wire discriminator byte (`0..=7`).
 pub fn CheatDenyReason.to_u8(reason: CheatDenyReason) -> u8 {
     match reason {
         .None => 0u8,
@@ -1063,10 +1068,11 @@ pub fn CheatDenyReason.to_u8(reason: CheatDenyReason) -> u8 {
         .RequiresCreative => 4u8,
         .RequiresGivePerm => 5u8,
         .InvalidRequest => 6u8,
+        .CursorOccupied => 7u8,
     }
 }
 
-/// Converts a wire discriminator byte (`0..=6`) into `CheatDenyReason`.
+/// Converts a wire discriminator byte (`0..=7`) into `CheatDenyReason`.
 pub fn CheatDenyReason.from_u8(code: u8) -> Option<CheatDenyReason> {
     match code {
         0u8 => .Some(.None),
@@ -1076,6 +1082,7 @@ pub fn CheatDenyReason.from_u8(code: u8) -> Option<CheatDenyReason> {
         4u8 => .Some(.RequiresCreative),
         5u8 => .Some(.RequiresGivePerm),
         6u8 => .Some(.InvalidRequest),
+        7u8 => .Some(.CursorOccupied),
         _ => .None,
     }
 }
@@ -1085,6 +1092,7 @@ pub fn CheatDenyReason.status_code(reason: CheatDenyReason) -> u16 {
     match reason {
         .None => UTILITY_STATUS_OK,
         .InvalidRequest => UTILITY_STATUS_BAD_REQUEST,
+        .CursorOccupied => UTILITY_STATUS_BAD_REQUEST,
         _ => UTILITY_STATUS_FORBIDDEN,
     }
 }
@@ -1099,6 +1107,7 @@ pub fn CheatDenyReason.lang_key(reason: CheatDenyReason) -> str {
         .RequiresCreative => "jei.chat.error.no.cheat.permission.creative",
         .RequiresGivePerm => "jei.chat.error.no.cheat.permission.give",
         .InvalidRequest => "jei.chat.error.command.too.long",
+        .CursorOccupied => "jei.chat.error.cursor.occupied",
     }
 }
 
@@ -1112,6 +1121,7 @@ pub fn CheatDenyReason.chat_message(reason: CheatDenyReason) -> str {
         .RequiresCreative => UTILITY_CHAT_ERR_NOT_CREATIVE,
         .RequiresGivePerm => UTILITY_CHAT_ERR_NO_GIVE,
         .InvalidRequest => UTILITY_CHAT_ERR_INVALID_REQ,
+        .CursorOccupied => UTILITY_CHAT_ERR_CURSOR_OCCUPIED,
     }
 }
 
@@ -1332,10 +1342,13 @@ priv fn ut_rollback_player_slots(
 ///
 /// Resolves the effective per-slot stack limit (`1..=99`) from matching
 /// `WorldRead.player_item_details` entries first, then `max_stack` (defaulting `0` to `64`).
-/// `MousePickup` and `HotbarSlot(slot)` require an empty destination and `req.count <= limit`
-/// (never overwriting existing stacks or truncating). `Inventory` distributes the full
-/// `req.count` across matching partial stacks and empty slots in `0..36`, rejecting without
-/// mutation when capacity is insufficient and rolling back on any `set_player_slot` failure.
+/// `MousePickup` requires `req.count <= limit`; when the carried cursor slot is empty it places
+/// `req.count`, when it holds the same `(key, aux_val)` below `limit` it stacks up to `limit`
+/// without overflowing or dropping `meta_id`, and otherwise it returns `.CursorOccupied` without
+/// overwriting the held stack. `HotbarSlot(slot)` requires an empty destination and
+/// `req.count <= limit`. `Inventory` distributes the full `req.count` across matching partial
+/// stacks and empty slots in `0..36`, rejecting without mutation when capacity is insufficient
+/// and rolling back on any `set_player_slot` failure.
 pub fn apply_cheat_give(
     player_id: u32,
     req: CheatGiveRequest,
@@ -1356,10 +1369,19 @@ pub fn apply_cheat_give(
                 return .InvalidRequest
             }
             let cur: marrow.StackHandle = marrow.WorldRead.player_slot_get(player_id, UTILITY_PLAYER_CARRIED_SLOT)
-            if !marrow.stack_handle_is_empty(cur) {
-                return .InvalidRequest
+            let next_amount: i64 = if marrow.stack_handle_is_empty(cur) {
+                req.count
+            } else if cur.key.bits == rk.bits
+                && cur.aux_val == aux
+                && cur.amount > 0i64
+                && cur.amount < lim
+            {
+                let room: i64 = lim - cur.amount
+                cur.amount + min_i64(req.count, room)
+            } else {
+                return .CursorOccupied
             }
-            let stack: marrow.StackHandle = marrow.StackHandle { key: rk, amount: req.count, aux_val: aux }
+            let stack: marrow.StackHandle = marrow.StackHandle { key: rk, amount: next_amount, aux_val: aux }
             if !marrow.WorldWrite.set_carried(player_id, stack) {
                 return .InvalidRequest
             }
