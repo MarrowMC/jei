@@ -1427,7 +1427,7 @@ priv fn jhk_config_option_get(cfg: JeiConfig, idx: u64) -> u32 {
     match idx {
         0u64 => cfg.recipe_gui_width.to_u32(),
         1u64 => cfg.recipe_gui_height.to_u32(),
-        2u64 => cfg.max_recipe_gui_cols.to_u32(),
+        2u64 => if cfg.max_recipe_gui_cols > 0i32 { jsdk_clamp_recipe_cols(cfg.max_recipe_gui_cols.to_u32()) } else { 1u32 },
         3u64 => if cfg.recipe_sort_bookmarks { 1u32 } else { 0u32 },
         4u64 => if cfg.recipe_sort_craftable { 1u32 } else { 0u32 },
         5u64 => cfg.lookup_history_rows.to_u32(),
@@ -1450,7 +1450,7 @@ priv fn jhk_config_option_range(idx: u64) -> (u32, u32) {
     match idx {
         0u64 => (198u32, 600u32),
         1u64 => (175u32, 700u32),
-        2u64 => (1u32, 4u32),
+        2u64 => (1u32, JEI_RECIPES_MAX_COLS),
         5u64 => (1u32, 4u32),
         9u64 => (1u32, JEI_CONFIG_MAX_ROWS_UNLIMITED.to_u32()),
         10u64 => (JEI_CONFIG_MIN_COLS.to_u32(), JEI_CONFIG_MAX_COLS.to_u32()),
@@ -7939,7 +7939,11 @@ priv fn jhk_build_sdk_recipe_modal_view(
     let view: JeiSdkRecipeModalView = JeiSdkRecipeModalView.from_legacy(st.recipe_modal)
     view.width = cfg.recipe_gui_width.to_f32()
     view.height = cfg.recipe_gui_height.to_f32()
-    view.max_columns = if cfg.max_recipe_gui_cols >= 2i32 { 2u32 } else { 1u32 }
+    view.max_columns = if cfg.max_recipe_gui_cols > 0i32 {
+        jsdk_clamp_recipe_cols(cfg.max_recipe_gui_cols.to_u32())
+    } else {
+        1u32
+    }
     view.center_search = cfg.center_search
     view.sort_bookmarks_first = sort_bookmarks_first
     view.sort_craftable_first = sort_craftable_first
@@ -7981,19 +7985,20 @@ priv fn jhk_build_sdk_recipe_modal_view(
 
     let sample: JeiSdkRecipeCard = jhk_build_sdk_card(st, cat_rids[0u64], canon_hash, target_key)
     let (sample_cw, sample_ch): (f32, f32) = jsdk_card_canvas_size(sample)
-    let sample_bh: f32 = jsdk_card_badge_lines(sample).to_f32() * 10.0f32
+    let sample_bh: f32 = jsdk_card_badge_lines(sample).to_f32() * JSDK_BADGE_ROW_H
     let pref_w: i32 = jsdk_pos_or(view.width, 198.0f32).to_i32()
     let max_h: i32 = jsdk_pos_or(view.height, 350.0f32).to_i32()
     let left_extra: i32 = if view.catalysts.len() > 0u64 { 28i32 } else { 0i32 }
     let ideal: JeiRectI = jei_recipe_gui_ideal_rect(vw.to_i32(), vh.to_i32(), pref_w, max_h, left_extra, view.center_search)
     let modal: marrow.Rect = jsdk_to_mrect(ideal)
-    let bpad: f32 = JEI_RECIPE_BORDER_PADDING.to_f32()
-    let sbtn: f32 = 13.0f32
+    let bpad: f32 = JEI_RECIPES_BORDER_PADDING.to_f32()
+    let cpad: f32 = JEI_RECIPE_BORDER_PADDING.to_f32()
+    let sbtn: f32 = JEI_RECIPES_SMALL_BTN_SIZE.to_f32()
     let iw: f32 = jsdk_max_f32(modal.w - bpad * 2.0f32, 0.0f32)
     let body_h: f32 = jsdk_max_f32(modal.h - bpad * 2.0f32 - sbtn * 2.0f32 - 8.0f32, 0.0f32)
     let side_btn_w: f32 = (JEI_RECIPE_BUTTON_SIZE + JEI_RECIPE_BUTTON_SPACING).to_f32()
-    let outer_w: f32 = sample_cw + bpad * 2.0f32 + side_btn_w
-    let outer_h: f32 = sample_ch + sample_bh + bpad * 2.0f32
+    let outer_w: f32 = sample_cw + cpad * 2.0f32 + side_btn_w
+    let outer_h: f32 = sample_ch + sample_bh + cpad * 2.0f32
     let stack_gap: f32 = 6.0f32
     let fit_cols: u32 = jsdk_fit_count(iw + stack_gap, outer_w + stack_gap)
     let cols: u32 = if fit_cols == 0u32 {

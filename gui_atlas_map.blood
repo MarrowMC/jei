@@ -171,6 +171,8 @@ pub const JEI_RECIPES_HEIGHT_PAD_SIDE: i32 = 58i32
 pub const JEI_RECIPES_HEIGHT_PAD_CENTER: i32 = 76i32
 /// Default maximum recipe columns (`ClientConfig.maxRecipeGuiColumns`).
 pub const JEI_RECIPES_DEFAULT_MAX_COLS: i32 = 2i32
+/// Highest number of recipe columns allowed in the recipes GUI.
+pub const JEI_RECIPES_MAX_COLS: u32 = 4u32
 /// Minimum gap between adjacent recipe cards (`RecipeGuiGrid.MIN_RECIPE_PADDING`).
 pub const JEI_RECIPES_GRID_MIN_PADDING: i32 = 4i32
 /// Vertical row spacing in scrolling `RecipesGui` mode (`RecipeGuiScrollState`).

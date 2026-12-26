@@ -1182,7 +1182,7 @@ pub fn render_config_screen_sdk(
             }
             let y4: f32 = base_y + CONFIG_ROW_HEIGHT * 4.0f32
             if jcs_row_visible(y4, inner_r) {
-                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 4u32, "Max Recipe Columns", cfg.max_recipe_gui_cols, 1i32, 4i32, 1i32, marrow.rect(inner_r.x, y4, rw, CONFIG_ROW_HEIGHT), mut act)
+                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 4u32, "Max Recipe Columns", cfg.max_recipe_gui_cols, 1i32, JEI_RECIPES_MAX_COLS.to_i32(), 1i32, marrow.rect(inner_r.x, y4, rw, CONFIG_ROW_HEIGHT), mut act)
                 cfg.max_recipe_gui_cols = v
                 act = a
             }
