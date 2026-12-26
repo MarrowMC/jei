@@ -662,7 +662,8 @@ pub struct JeiSdkRecipeModalView {
     pub width: f32
     /// Maximum modal height in logical pixels (`<= 0` defaults to `350`, clamped `>= 175`).
     pub height: f32
-    /// Maximum recipe columns (`1` or `2`; defaults to `1`).
+    /// Maximum recipe columns (`1..=JEI_RECIPES_MAX_COLS`; defaults to `1`). Fewer are shown when the
+    /// modal is too narrow.
     pub max_columns: u32
     /// `true` when the search bar is centered beneath the container GUI.
     pub center_search: bool
@@ -881,6 +882,18 @@ priv fn jsdk_ceil_div_i32(num: i32, den: i32) -> i32 {
         0i32
     } else {
         ((num.to_i64() + den.to_i64() - 1i64) / den.to_i64()).to_i32()
+    }
+}
+
+/// Clamps a recipe column limit to `1..=JEI_RECIPES_MAX_COLS`.
+@budget(max_heap_allocs: 0)
+priv fn jsdk_clamp_recipe_cols(max_columns: u32) -> u32 {
+    if max_columns < 1u32 {
+        1u32
+    } else if max_columns > JEI_RECIPES_MAX_COLS {
+        JEI_RECIPES_MAX_COLS
+    } else {
+        max_columns
     }
 }
 
@@ -3916,7 +3929,7 @@ priv fn jsdk_render_recipe_modal_inner(
     let outer_w: f32 = sample_cw + cpad * 2.0f32 + side_btn_w
     let outer_h: f32 = sample_ch + sample_bh + cpad * 2.0f32
     let stack_gap: f32 = 6.0f32
-    let max_cols: u32 = if view.max_columns >= 2u32 { 2u32 } else { 1u32 }
+    let max_cols: u32 = jsdk_clamp_recipe_cols(view.max_columns)
     let fit_cols: u32 = jsdk_fit_count(iw + stack_gap, outer_w + stack_gap)
     let cols: u32 = if fit_cols == 0u32 { 1u32 } else if fit_cols > max_cols { max_cols } else { fit_cols }
     let fit_rows: u32 = jsdk_fit_count(body_h + stack_gap, outer_h + stack_gap)

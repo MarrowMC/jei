@@ -1406,3 +1406,90 @@ test "jsdkt_slots_mark_ignored_and_read_only_while_keeping_interactions" {
     )
     assert f_hist == .Some(want_light)
 }
+
+priv fn jsdkt_recipe_page_size(max_columns: u32, width: f32) -> u16 {
+    let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(960i32, 540i32)
+    defer marrow.sim_close(move s)
+    let mv: JeiSdkRecipeModalView = JeiSdkRecipeModalView.new()
+    mv.width = width
+    mv.height = 175.0f32
+    mv.max_columns = max_columns
+    mv.total_recipes = 40u32
+    let ci: u32 = 0u32
+    while ci < 40u32 {
+        let c: JeiSdkRecipeCard = JeiSdkRecipeCard.new(ci + 1u32, .Crafting)
+        mv.recipes.push(move c)
+        ci += 1u32
+    }
+    let act: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
+        render_recipe_modal_sdk(kit_vanilla.VanillaTheme.dark(), mv)
+    }
+    act.page_size
+}
+
+test "jsdkt_recipe_modal_shows_up_to_four_columns" {
+    let one: u16 = jsdkt_recipe_page_size(1u32, 600.0f32)
+    assert one >= 1u16
+    assert jsdkt_recipe_page_size(0u32, 600.0f32) == one
+    assert jsdkt_recipe_page_size(2u32, 600.0f32) == one * 2u16
+    assert jsdkt_recipe_page_size(3u32, 600.0f32) == one * 3u16
+    assert jsdkt_recipe_page_size(4u32, 600.0f32) == one * 4u16
+    assert jsdkt_recipe_page_size(std.u32.MAX, 600.0f32) == one * 4u16
+    // Modal width still limits how many columns fit, including at 16px stepper boundaries.
+    assert jsdkt_recipe_page_size(4u32, 198.0f32) == one
+    assert jsdkt_recipe_page_size(4u32, 294.0f32) == one
+    assert jsdkt_recipe_page_size(4u32, 438.0f32) == one * 2u16
+    assert jsdkt_recipe_page_size(4u32, 582.0f32) == one * 3u16
+
+    // Config encoding clamps out-of-range in-memory column counts to 1..=JEI_RECIPES_MAX_COLS.
+    let cfg: JeiConfig = JeiConfig.defaults()
+    cfg.max_recipe_gui_cols = -3i32
+    assert jhk_config_option_get(cfg, 2u64) == 1u32
+    cfg.max_recipe_gui_cols = 0i32
+    assert jhk_config_option_get(cfg, 2u64) == 1u32
+    cfg.max_recipe_gui_cols = 99i32
+    assert jhk_config_option_get(cfg, 2u64) == JEI_RECIPES_MAX_COLS
+
+    // View builder and renderer agree on page size and page-2 offset at boundary widths (294/438/582/600).
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let k_out: u64 = content.canonical_parse_hash("minecraft:oak_planks")
+    let k_in: u64 = content.canonical_parse_hash("minecraft:oak_log")
+    let ri: u32 = 0u32
+    while ri < 30u32 {
+        let _: u32 = craft.RecipeIndex.add_recipe(
+            mut st.recipes,
+            ri + 1u32,
+            .Shapeless,
+            0u32,
+            0u32,
+            0i64,
+            0i16,
+            [craft.Ingredient.item(k_in, 1i64)],
+            [craft.Output.guaranteed(k_out, 4i64)],
+            "test:planks_${ri}",
+        )
+        ri += 1u32
+    }
+    craft.RecipeIndex.build(mut st.recipes)
+    assert jei_open_recipes_for(mut st, k_out)
+    let widths: [i32; 4] = [294i32, 438i32, 582i32, 600i32]
+    let wi: u64 = 0u64
+    let s: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jsdkt_new_sim(960i32, 540i32)
+    defer marrow.sim_close(move s)
+    while wi < 4u64 {
+        cfg.recipe_gui_width = widths[wi]
+        cfg.recipe_gui_height = 240i32
+        cfg.max_recipe_gui_cols = 4i32
+        let mv: JeiSdkRecipeModalView = jhk_build_sdk_recipe_modal_view(
+            st, cfg, 1u32, false, false, 960.0f32, 540.0f32, 0u64, 0u32, 0u64, 0u8,
+        )
+        let built_off: u32 = mv.recipes_offset
+        let built_len: u64 = mv.recipes.len()
+        let act: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
+            render_recipe_modal_sdk(kit_vanilla.VanillaTheme.dark(), mv)
+        }
+        assert built_off == act.page_size.to_u32()
+        assert built_len == act.page_size.to_u64()
+        wi += 1u64
+    }
+}
