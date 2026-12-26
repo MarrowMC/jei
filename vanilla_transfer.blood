@@ -1,0 +1,458 @@
+namespace jei
+
+// Recipe transfer (`[+]`) into the crafting grid of vanilla's crafting table and player inventory.
+//
+// Vanilla has no mod on the server that answers a `net.JeiTransferC2sV2` packet by moving items. So JEI
+// does it here on the client, with the same slot clicks a player would make. That works on every server.
+
+/// Maximum number of slot clicks of one transfer, below `marrow.MENU_MAX_PENDING_ACTIONS`.
+pub const JVT_MAX_CLICKS: u64 = 240u64
+/// Client ticks to wait for the grid to be empty before a transfer gives up.
+pub const JVT_CLEAR_TIMEOUT_TICKS: u32 = 40u32
+
+/// One slot of an open vanilla container menu.
+@derive(Copy, Eq)
+pub struct JvtSlot {
+    /// `StackHandle.key.bits` (`0` when empty).
+    pub key: u64
+    /// Identity of item and components: only stacks with the same value stack (`0` when empty).
+    pub eq_id: u64
+    /// Number of items.
+    pub count: i64
+    /// Maximum stack size of the item.
+    pub max_stack: i64
+}
+
+/// Which slots of a vanilla menu are its crafting grid and the player's inventory.
+@derive(Copy, Eq)
+pub struct JvtMenu {
+    /// First slot of the crafting grid.
+    pub grid_lo: u64
+    /// Width and height of the crafting grid (`2` or `3`).
+    pub grid_dim: u64
+    /// First slot of the main inventory and hotbar.
+    pub inv_lo: u64
+    /// Slot after the last one of the main inventory and hotbar.
+    pub inv_hi: u64
+}
+
+/// One cell of the crafting grid that a recipe needs an item in.
+pub struct JvtCell {
+    /// Column in the grid.
+    pub x: u64
+    /// Row in the grid.
+    pub y: u64
+    /// Bit in the mask of missing ingredients, the same index as the slot on the recipe card.
+    pub card_idx: u64
+    /// Ingredients of which any one will do.
+    pub any_of: Vec<craft.Ingredient>
+}
+
+/// One `MENU_CLICK_PICKUP` click.
+@derive(Copy, Eq)
+pub struct JvtClick {
+    /// Menu slot.
+    pub slot: i32
+    /// `0` for the left and `1` for the right mouse button.
+    pub button: i32
+}
+
+/// The clicks that fill the grid, or which ingredients are missing.
+pub struct JvtPlan {
+    /// Clicks in order. Empty when something is missing.
+    pub clicks: Vec<JvtClick>
+    /// Bit `JvtCell.card_idx` of every missing ingredient.
+    pub missing_mask: u64
+    /// Number of missing ingredients.
+    pub missing_count: u8
+}
+
+/// Transfer that waits until the crafting grid is empty.
+@derive(Copy, Eq)
+pub struct JvtPending {
+    /// Menu that was open when the transfer began.
+    pub container_id: i32
+    /// `craft.RecipeDef.id` of the recipe.
+    pub recipe_id: u32
+    /// `true` to place as many sets as fit.
+    pub max: bool
+    /// Client ticks waited so far.
+    pub ticks: u32
+}
+
+/// Returns the layout of the crafting table or the player inventory, or `.None` for any other menu.
+pub fn jvt_menu_layout(menu_type_hash: u64, container_id: i32, slot_count: u32) -> Option<JvtMenu> {
+    if slot_count != 46u32 {
+        return .None
+    }
+    if menu_type_hash == content.id_hash_full("minecraft:crafting") {
+        return .Some(JvtMenu { grid_lo: 1u64, grid_dim: 3u64, inv_lo: 10u64, inv_hi: 46u64 })
+    }
+    if menu_type_hash == 0u64 && container_id == 0i32 {
+        return .Some(JvtMenu { grid_lo: 1u64, grid_dim: 2u64, inv_lo: 9u64, inv_hi: 45u64 })
+    }
+    .None
+}
+
+/// Returns the grid cells of recipe `ridx`, or `.None` when it is not a crafting recipe of at most 3x3.
+pub fn jvt_recipe_cells(st: JeiRuntimeState, ridx: u64) -> Option<Vec<JvtCell>> {
+    if ridx >= st.recipes.recipes.len() {
+        return .None
+    }
+    let def: craft.RecipeDef = st.recipes.recipes[ridx]
+    let cells: Vec<JvtCell> = Vec.new<JvtCell>()
+    if def.kind == craft.RecipeKind.Shaped {
+        if ridx >= st.recipe_patterns.len() {
+            return .None
+        }
+        let .Some(pat) = st.recipe_patterns[ridx] else { return .None }
+        if !craft.ShapedPattern.is_valid(pat) || pat.grid_w > 3u8 || pat.grid_h > 3u8 {
+            return .None
+        }
+        let y: u8 = 0u8
+        while y < pat.grid_h {
+            let x: u8 = 0u8
+            while x < pat.grid_w {
+                let key: u64 = craft.ShapedPattern.cell_at(pat, x, y)
+                if key != craft.SHAPED_EMPTY_CELL {
+                    let any_of: Vec<craft.Ingredient> = Vec.new<craft.Ingredient>()
+                    any_of.push(if craft.ShapedPattern.is_tag_at(pat, x, y) {
+                        craft.Ingredient.tag(key, 1i64)
+                    } else {
+                        craft.Ingredient.item(key, 1i64)
+                    })
+                    cells.push(JvtCell {
+                        x: x.to_u64()
+                        y: y.to_u64()
+                        card_idx: y.to_u64() * 3u64 + x.to_u64()
+                        any_of: move any_of
+                    })
+                }
+                x += 1u8
+            }
+            y += 1u8
+        }
+    } else if def.kind == craft.RecipeKind.Shapeless {
+        let lo: u64 = def.in_off.to_u64()
+        let i: u64 = 0u64
+        while i < def.in_len.to_u64() && lo + i < st.recipes.ingredients.len() {
+            let ing: craft.Ingredient = st.recipes.ingredients[lo + i]
+            // Entries with the same explicit slot are alternatives for one item.
+            let shared: bool = false
+            if ing.slot != craft.INGREDIENT_SLOT_AUTO {
+                let j: u64 = 0u64
+                while j < cells.len() {
+                    if cells[j].any_of[0u64].slot == ing.slot {
+                        cells[j].any_of.push(ing)
+                        shared = true
+                    }
+                    j += 1u64
+                }
+            }
+            let n: i64 = if shared { 0i64 } else if ing.count > 1i64 { ing.count } else { 1i64 }
+            while n > 0i64 {
+                if cells.len() >= 9u64 {
+                    return .None
+                }
+                let any_of: Vec<craft.Ingredient> = Vec.new<craft.Ingredient>()
+                any_of.push(ing)
+                cells.push(JvtCell { x: 0u64, y: 0u64, card_idx: i, any_of: move any_of })
+                n -= 1i64
+            }
+            i += 1u64
+        }
+        // The order does not matter, so keep it as small as possible.
+        let dim: u64 = if cells.len() <= 4u64 { 2u64 } else { 3u64 }
+        let k: u64 = 0u64
+        while k < cells.len() {
+            cells[k].x = k % dim
+            cells[k].y = k / dim
+            k += 1u64
+        }
+    }
+    if cells.len() == 0u64 { .None } else { .Some(move cells) }
+}
+
+/// Returns `true` when all `cells` are inside a grid of `dim` by `dim`.
+pub fn jvt_fits(cells: [JvtCell], dim: u64) -> bool {
+    let i: u64 = 0u64
+    while i < cells.len() {
+        if cells[i].x >= dim || cells[i].y >= dim {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn jvt_matches(st: JeiRuntimeState, key: u64, cell: JvtCell) -> bool {
+    let i: u64 = 0u64
+    while i < cell.any_of.len() {
+        let ing: craft.Ingredient = cell.any_of[i]
+        if jhk_slot_matches_ingredient(st.tags, key, ing) {
+            return true
+        }
+        // Tags of vanilla are not always in `st.tags`, see `jei_resolve_cycled_tag_member`.
+        let raw: [u8] = st.mtag_raw.view_of()
+        if raw.len() > 0u64 {
+            let n: u32 = datapack.tag_member_count(raw, datapack.TagRegistryKind.Item, ing.key_or_tag)
+            let m: u32 = 0u32
+            while m < n {
+                if datapack.tag_member_at(raw, datapack.TagRegistryKind.Item, ing.key_or_tag, m) is .Some(member) {
+                    if jhk_slot_matches_key(key, member) {
+                        return true
+                    }
+                }
+                m += 1u32
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Plans the clicks that put one set of `cells` (or with `max` as many as fit) from the inventory into
+/// the grid, which has to be empty by then. Items that are still in the grid count as available.
+pub fn jvt_plan(st: JeiRuntimeState, menu: JvtMenu, slots: [JvtSlot], cells: [JvtCell], max: bool) -> JvtPlan {
+    // The different items the player has. Stacks with other components are other items.
+    let kinds: Vec<JvtSlot> = Vec.new<JvtSlot>()
+    let si: u64 = menu.grid_lo
+    while si < menu.inv_hi && si < slots.len() {
+        let in_grid: bool = si < menu.grid_lo + menu.grid_dim * menu.grid_dim
+        if (in_grid || si >= menu.inv_lo) && slots[si].key != 0u64 && slots[si].count > 0i64 {
+            let k: u64 = 0u64
+            while k < kinds.len() && kinds[k].eq_id != slots[si].eq_id {
+                k += 1u64
+            }
+            if k < kinds.len() {
+                kinds[k].count += slots[si].count
+            } else {
+                kinds.push(slots[si])
+            }
+        }
+        si += 1u64
+    }
+
+    // Give each cell an item, first the cells with the least choice, and spread them over what there is most of.
+    let kn: u64 = kinds.len()
+    let cn: u64 = cells.len()
+    let uses: Vec<i64> = Vec.filled<i64>(kn, 0i64)
+    let choice: Vec<u64> = Vec.filled<u64>(cn, kn)
+    let options: Vec<u64> = Vec.filled<u64>(cn, 0u64)
+    let c: u64 = 0u64
+    while c < cn {
+        let k: u64 = 0u64
+        while k < kn {
+            if jvt_matches(st, kinds[k].key, cells[c]) {
+                options[c] += 1u64
+            }
+            k += 1u64
+        }
+        c += 1u64
+    }
+    let mask: u64 = 0u64
+    let missing: u8 = 0u8
+    let want: u64 = 0u64
+    while want <= kn {
+        c = 0u64
+        while c < cn {
+            if options[c] == want {
+                let best: u64 = kn
+                let k: u64 = 0u64
+                while k < kn {
+                    if kinds[k].count > uses[k] && jvt_matches(st, kinds[k].key, cells[c])
+                        && (best == kn || kinds[k].count / (uses[k] + 1i64) > kinds[best].count / (uses[best] + 1i64))
+                    {
+                        best = k
+                    }
+                    k += 1u64
+                }
+                if best < kn {
+                    choice[c] = best
+                    uses[best] += 1i64
+                } else {
+                    missing += 1u8
+                    if cells[c].card_idx < 64u64 {
+                        mask = mask | (1u64 << cells[c].card_idx)
+                    }
+                }
+            }
+            c += 1u64
+        }
+        want += 1u64
+    }
+    if missing > 0u8 {
+        return JvtPlan { clicks: Vec.new<JvtClick>(), missing_mask: mask, missing_count: missing }
+    }
+
+    let sets: i64 = 1i64
+    if max {
+        sets = 64i64
+        let k: u64 = 0u64
+        while k < kn {
+            if uses[k] > 0i64 {
+                sets = min_i64(sets, min_i64(kinds[k].count / uses[k], kinds[k].max_stack))
+            }
+            k += 1u64
+        }
+        if sets < 1i64 {
+            sets = 1i64
+        }
+    }
+    loop {
+        let clicks: Vec<JvtClick> = Vec.new<JvtClick>()
+        let left: Vec<i64> = Vec.new<i64>()
+        si = 0u64
+        while si < slots.len() {
+            left.push(slots[si].count)
+            si += 1u64
+        }
+        c = 0u64
+        while c < cn {
+            let cell: i32 = (menu.grid_lo + cells[c].y * menu.grid_dim + cells[c].x).to_i32()
+            let need: i64 = sets
+            si = menu.inv_lo
+            while si < menu.inv_hi && si < slots.len() && need > 0i64 {
+                let have: i64 = left[si]
+                if have > 0i64 && slots[si].key != 0u64 && slots[si].eq_id == kinds[choice[c]].eq_id {
+                    let src: i32 = si.to_i32()
+                    clicks.push(JvtClick { slot: src, button: 0i32 })
+                    let put: i64 = min_i64(need, have)
+                    let back: i64 = have - put
+                    // One by one goes with the right button, the rest of the stack with the left. Take the shortest way.
+                    let (few, few_to, rest_to): (i64, i32, i32) = if put <= back { (put, cell, src) } else { (back, src, cell) }
+                    let r: i64 = 0i64
+                    while r < few {
+                        clicks.push(JvtClick { slot: few_to, button: 1i32 })
+                        r += 1i64
+                    }
+                    clicks.push(JvtClick { slot: rest_to, button: 0i32 })
+                    left[si] = back
+                    need -= put
+                }
+                si += 1u64
+            }
+            c += 1u64
+        }
+        if clicks.len() <= JVT_MAX_CLICKS || sets == 1i64 {
+            return JvtPlan { clicks: move clicks, missing_mask: 0u64, missing_count: 0u8 }
+        }
+        sets -= 1i64
+    }
+}
+
+priv fn jvt_read_slots(info: marrow.MenuInfo) -> Vec<JvtSlot> needs { marrow.Ui } {
+    let stacks: [marrow.StackHandle; 46] = [marrow.stack_handle_empty(); 46]
+    let metas: [marrow.MenuSlotMeta; 46] = [marrow.menu_slot_meta_empty(); 46]
+    let n: u64 = marrow.Ui.menu_slots(mut stacks).to_u64()
+    let _: u32 = marrow.Ui.menu_slot_meta(mut metas)
+    let out: Vec<JvtSlot> = Vec.new<JvtSlot>()
+    let i: u64 = 0u64
+    while i < n && i < info.slot_count.to_u64() && i < 46u64 {
+        let empty: bool = marrow.stack_handle_is_empty(stacks[i])
+        let key: u64 = if empty { 0u64 } else { stacks[i].key.bits }
+        out.push(JvtSlot {
+            key: key
+            eq_id: if metas[i].eq_id != 0u64 { metas[i].eq_id } else { key }
+            count: if empty { 0i64 } else { stacks[i].amount }
+            max_stack: if metas[i].stack_max_stack > 0u16 { metas[i].stack_max_stack.to_i64() } else { 64i64 }
+        })
+        i += 1u64
+    }
+    out
+}
+
+/// Takes queued transfers of crafting recipes when a vanilla crafting grid is open, so that they are not sent
+/// to a server that does not answer them. Anything else stays in the queue.
+priv fn jvt_take_queued(mut box_val: JhkLiveBox, now_ms: u64) needs { marrow.Core, marrow.Ui, marrow.MenuWrite } {
+    let .Some(pkt) = box_val.pending_transfer_v2 else { return }
+    if pkt.screen_id != 0u32 || pkt.mode == .FillGhostPattern
+        || jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_CREATIVE_SCREEN_CFG_KEY, ""))
+    {
+        return
+    }
+    let .Some(info) = marrow.Ui.menu_info() else { return }
+    let .Some(menu) = jvt_menu_layout(info.menu_type_hash, info.container_id, info.slot_count) else { return }
+    let .Some(ridx) = craft.RecipeIndex.find_by_id(box_val.state.recipes, pkt.recipe_id) else { return }
+    let .Some(cells) = jvt_recipe_cells(box_val.state, ridx.to_u64()) else { return }
+    box_val.pending_transfer_v2 = .None
+    box_val.pending_transfers_extra.clear()
+    box_val.vanilla_transfer = .None
+    if !jvt_fits(cells.view_of(), menu.grid_dim) {
+        jhk_set_toast(mut box_val, "Recipe is too large to craft in the 2x2 player crafting grid.", now_ms)
+        return
+    }
+    if !marrow.stack_handle_is_empty(marrow.Ui.menu_carried()) {
+        jhk_set_toast(mut box_val, "Put down the item on the pointer first.", now_ms)
+        return
+    }
+    let slots: Vec<JvtSlot> = jvt_read_slots(info)
+    let plan: JvtPlan = jvt_plan(box_val.state, menu, slots.view_of(), cells.view_of(), false)
+    if plan.missing_count > 0u8 {
+        box_val.last_transfer_recipe_id = pkt.recipe_id
+        box_val.last_transfer_missing_mask = plan.missing_mask
+        box_val.last_transfer_missing_count = plan.missing_count
+        box_val.last_transfer_expire_ms = now_ms + JHK_TRANSFER_FLASH_MS
+        return
+    }
+    let i: u64 = menu.grid_lo
+    while i < menu.grid_lo + menu.grid_dim * menu.grid_dim && i < slots.len() {
+        if slots[i].count > 0i64 {
+            let _: bool = marrow.MenuWrite.menu_click(info.container_id, i.to_i32(), 0i32, marrow.MENU_CLICK_QUICK_MOVE)
+        }
+        i += 1u64
+    }
+    box_val.vanilla_transfer = .Some(JvtPending {
+        container_id: info.container_id
+        recipe_id: pkt.recipe_id
+        max: pkt.mode != .CraftOne
+        ticks: 0u32
+    })
+}
+
+/// Fills the grid as soon as it is empty, and closes the recipes so that the player sees the result.
+priv fn jvt_step(mut box_val: JhkLiveBox, now_ms: u64) needs { marrow.Core, marrow.Ui, marrow.MenuWrite } {
+    jvt_take_queued(mut box_val, now_ms)
+    let .Some(p) = box_val.vanilla_transfer else { return }
+    box_val.vanilla_transfer = .None
+    let .Some(info) = marrow.Ui.menu_info() else { return }
+    if info.container_id != p.container_id {
+        return
+    }
+    let .Some(menu) = jvt_menu_layout(info.menu_type_hash, info.container_id, info.slot_count) else { return }
+    let .Some(ridx) = craft.RecipeIndex.find_by_id(box_val.state.recipes, p.recipe_id) else { return }
+    let .Some(cells) = jvt_recipe_cells(box_val.state, ridx.to_u64()) else { return }
+    let slots: Vec<JvtSlot> = jvt_read_slots(info)
+    let i: u64 = menu.grid_lo
+    while i < menu.grid_lo + menu.grid_dim * menu.grid_dim && i < slots.len() {
+        if slots[i].count > 0i64 {
+            if p.ticks >= JVT_CLEAR_TIMEOUT_TICKS {
+                jhk_set_toast(mut box_val, "No room for the items in the crafting grid.", now_ms)
+            } else {
+                box_val.vanilla_transfer = .Some(JvtPending {
+                    container_id: p.container_id
+                    recipe_id: p.recipe_id
+                    max: p.max
+                    ticks: p.ticks + 1u32
+                })
+            }
+            return
+        }
+        i += 1u64
+    }
+    let plan: JvtPlan = jvt_plan(box_val.state, menu, slots.view_of(), cells.view_of(), p.max)
+    let k: u64 = 0u64
+    while k < plan.clicks.len() {
+        let _: bool = marrow.MenuWrite.menu_click(info.container_id, plan.clicks[k].slot, plan.clicks[k].button, marrow.MENU_CLICK_PICKUP)
+        k += 1u64
+    }
+    if plan.clicks.len() > 0u64 {
+        close_active_modal(mut box_val.state)
+        box_val.state.active_category_hash = 0u64
+        box_val.recipe_modal_page = 0u32
+        box_val.last_recipe_total_pages = 0u32
+        box_val.last_transfer_missing_mask = 0u64
+        jhk_capture_snapshot(box_val.state, mut box_val.snap)
+        box_val.snap_dirty = true
+    }
+}

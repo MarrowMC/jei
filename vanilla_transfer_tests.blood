@@ -1,0 +1,232 @@
+namespace jei
+
+priv fn jvtt_key(path: str) -> u64 {
+    content.CanonicalKey.item("minecraft", path).id_hash
+}
+
+priv fn jvtt_empty_slots() -> Vec<JvtSlot> {
+    Vec.filled<JvtSlot>(46u64, JvtSlot { key: 0u64, eq_id: 0u64, count: 0i64, max_stack: 64i64 })
+}
+
+priv fn jvtt_stack(key: u64, count: i64) -> JvtSlot {
+    JvtSlot { key: key, eq_id: key, count: count, max_stack: 64i64 }
+}
+
+priv fn jvtt_table() -> JvtMenu {
+    JvtMenu { grid_lo: 1u64, grid_dim: 3u64, inv_lo: 10u64, inv_hi: 46u64 }
+}
+
+/// Does what Minecraft does with left and right clicks. Returns `false` when two different stacks would swap,
+/// or when something is left on the pointer.
+priv fn jvtt_click(mut slots: Vec<JvtSlot>, clicks: [JvtClick]) -> bool {
+    let held: JvtSlot = jvtt_stack(0u64, 0i64)
+    let i: u64 = 0u64
+    while i < clicks.len() {
+        let s: u64 = clicks[i].slot.to_u64()
+        if held.count == 0i64 {
+            if clicks[i].button != 0i32 || slots[s].count == 0i64 {
+                return false
+            }
+            held = slots[s]
+            slots[s] = jvtt_stack(0u64, 0i64)
+        } else {
+            if slots[s].count > 0i64 && slots[s].eq_id != held.eq_id {
+                return false
+            }
+            let n: i64 = if clicks[i].button == 0i32 { held.count } else { 1i64 }
+            let in_slot: i64 = slots[s].count
+            if in_slot + n > held.max_stack {
+                return false
+            }
+            slots[s] = held
+            slots[s].count = in_slot + n
+            held.count -= n
+        }
+        i += 1u64
+    }
+    held.count == 0i64
+}
+
+priv fn jvtt_state() -> JeiRuntimeState {
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let planks: u64 = jvtt_key("oak_planks")
+    let tag: u64 = jvtt_key("planks_tag")
+    craft.TagStore.add_member(mut st.tags, tag, planks)
+    craft.TagStore.add_member(mut st.tags, tag, jvtt_key("birch_planks"))
+    craft.TagStore.build(mut st.tags)
+    // 1: a pickaxe, three planks of any kind above two sticks.
+    let _: u32 = craft.RecipeIndex.add_simple(
+        mut st.recipes, 1u32, .Shaped,
+        [craft.Ingredient.tag(tag, 3i64), craft.Ingredient.item(jvtt_key("stick"), 2i64)],
+        [craft.Output.guaranteed(jvtt_key("wooden_pickaxe"), 1i64)], "minecraft:wooden_pickaxe",
+    )
+    let stick: u64 = jvtt_key("stick")
+    st.recipe_patterns.push(.Some(craft.ShapedPattern {
+        grid_w: 3u8, grid_h: 3u8, allow_mirror: false, is_tag_mask: 7u16,
+        cells: [tag, tag, tag, 0u64, stick, 0u64, 0u64, stick, 0u64],
+    }))
+    // 2: shapeless, a stick and any plank.
+    let _: u32 = craft.RecipeIndex.add_simple(
+        mut st.recipes, 2u32, .Shapeless,
+        [craft.Ingredient.tag(tag, 1i64), craft.Ingredient.item(planks, 1i64)],
+        [craft.Output.guaranteed(jvtt_key("oak_button"), 1i64)], "minecraft:oak_button",
+    )
+    st.recipe_patterns.push(.None)
+    // 3: not a crafting recipe.
+    let _: u32 = craft.RecipeIndex.add_simple(
+        mut st.recipes, 3u32, .Smelting,
+        [craft.Ingredient.item(planks, 1i64)], [craft.Output.guaranteed(jvtt_key("charcoal"), 1i64)], "minecraft:charcoal",
+    )
+    st.recipe_patterns.push(.None)
+    craft.RecipeIndex.build(mut st.recipes)
+    st
+}
+
+test "jvt_menu_layout_knows_only_the_two_crafting_grids" {
+    let crafting: u64 = content.id_hash_full("minecraft:crafting")
+    assert jvt_menu_layout(crafting, 5i32, 46u32) == .Some(jvtt_table())
+    assert jvt_menu_layout(0u64, 0i32, 46u32) == .Some(JvtMenu { grid_lo: 1u64, grid_dim: 2u64, inv_lo: 9u64, inv_hi: 45u64 })
+    assert jvt_menu_layout(content.id_hash_full("minecraft:generic_9x3"), 5i32, 63u32) is .None
+    assert jvt_menu_layout(0u64, 7i32, 46u32) is .None
+}
+
+test "jvt_plan_places_one_set_or_as_many_as_fit" {
+    let st: JeiRuntimeState = jvtt_state()
+    let oak: u64 = jvtt_key("oak_planks")
+    let stick: u64 = jvtt_key("stick")
+    let .Some(cells) = jvt_recipe_cells(st, 0u64) else { assert false; return }
+    assert cells.len() == 5u64
+    assert jvt_fits(cells.view_of(), 3u64) && !jvt_fits(cells.view_of(), 2u64)
+
+    let slots: Vec<JvtSlot> = jvtt_empty_slots()
+    slots[10u64] = jvtt_stack(oak, 64i64)
+    slots[20u64] = jvtt_stack(oak, 50i64)
+    slots[45u64] = jvtt_stack(stick, 50i64)
+    let one: JvtPlan = jvt_plan(st, jvtt_table(), slots.view_of(), cells.view_of(), false)
+    assert one.missing_count == 0u8
+    let after: Vec<JvtSlot> = slots.clone()
+    assert jvtt_click(mut after, one.clicks.view_of())
+    for i in 1u64..4u64 { assert after[i].eq_id == oak && after[i].count == 1i64 }
+    assert after[5u64].eq_id == stick && after[5u64].count == 1i64
+    assert after[8u64].eq_id == stick && after[8u64].count == 1i64
+    assert after[4u64].count == 0i64 && after[6u64].count == 0i64
+    assert after[10u64].count == 61i64 && after[20u64].count == 50i64 && after[45u64].count == 48i64
+
+    // 50 sticks are enough for 25 pickaxes, the planks for more.
+    let max: JvtPlan = jvt_plan(st, jvtt_table(), slots.view_of(), cells.view_of(), true)
+    after = slots.clone()
+    assert max.clicks.len() <= JVT_MAX_CLICKS
+    assert jvtt_click(mut after, max.clicks.view_of())
+    for i in 1u64..4u64 { assert after[i].count == 25i64 }
+    assert after[5u64].count == 25i64 && after[8u64].count == 25i64
+    assert after[45u64].count == 0i64
+}
+
+test "jvt_plan_divides_choices_and_reports_what_is_missing" {
+    let st: JeiRuntimeState = jvtt_state()
+    let oak: u64 = jvtt_key("oak_planks")
+    let birch: u64 = jvtt_key("birch_planks")
+    let .Some(cells) = jvt_recipe_cells(st, 1u64) else { assert false; return }
+    assert cells.len() == 2u64 && jvt_fits(cells.view_of(), 2u64)
+
+    // The only oak goes to the ingredient that has to be oak.
+    let slots: Vec<JvtSlot> = jvtt_empty_slots()
+    slots[10u64] = jvtt_stack(oak, 1i64)
+    slots[11u64] = jvtt_stack(birch, 1i64)
+    let p: JvtPlan = jvt_plan(st, jvtt_table(), slots.view_of(), cells.view_of(), false)
+    assert p.missing_count == 0u8
+    assert jvtt_click(mut slots, p.clicks.view_of())
+    assert slots[1u64].eq_id == birch && slots[2u64].eq_id == oak
+
+    let poor: Vec<JvtSlot> = jvtt_empty_slots()
+    poor[11u64] = jvtt_stack(birch, 5i64)
+    let m: JvtPlan = jvt_plan(st, jvtt_table(), poor.view_of(), cells.view_of(), true)
+    assert m.clicks.len() == 0u64 && m.missing_count == 1u8 && m.missing_mask == 2u64
+
+    // What is in the grid already counts too, because it goes back to the inventory first.
+    poor[5u64] = jvtt_stack(oak, 1i64)
+    assert jvt_plan(st, jvtt_table(), poor.view_of(), cells.view_of(), false).missing_count == 0u8
+    assert jvt_recipe_cells(st, 2u64) is .None
+}
+
+priv fn jvtt_menu(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, slots: [JvtSlot]) {
+    let stacks: Vec<marrow.StackHandle> = Vec.new<marrow.StackHandle>()
+    let i: u64 = 0u64
+    while i < slots.len() {
+        stacks.push(if slots[i].count == 0i64 {
+            marrow.stack_handle_empty()
+        } else {
+            marrow.StackHandle { key: resource.key_from_bits(slots[i].key), amount: slots[i].count, aux_val: 0u64 }
+        })
+        i += 1u64
+    }
+    let no_data: [i32; 0] = []
+    marrow.sim_set_menu(sim, content.id_hash_full("minecraft:crafting"), 5i32, 0i32, 36u32, stacks.view_of(), marrow.stack_handle_empty(), no_data)
+}
+
+priv fn jvtt_actions(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) -> u64 {
+    std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 { s.menu_actions.len() })
+}
+
+priv fn jvtt_recipes_open() -> bool needs { marrow.Core, marrow.Save } {
+    match jhk_try_claim_existing() {
+        .Ready { handle, persisted, slot } => {
+            let b: JhkLiveBox = move slot
+            let open: bool = b.state.recipe_modal.visible
+            jhk_release_live_box(handle, persisted, move b)
+            open
+        }
+        _ => false
+    }
+}
+
+test "jvt_transfer_clears_the_grid_fills_it_and_closes_the_recipes" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        on_client_tick()
+        let slots: Vec<JvtSlot> = jvtt_empty_slots()
+        slots[1u64] = jvtt_stack(jvtt_key("dirt"), 1i64)
+        slots[10u64] = jvtt_stack(jvtt_key("oak_planks"), 8i64)
+        slots[11u64] = jvtt_stack(jvtt_key("stick"), 8i64)
+        jvtt_menu(sim, slots.view_of())
+        match jhk_try_claim_existing() {
+            .Ready { handle, persisted, slot } => {
+                let b: JhkLiveBox = move slot
+                b.state = jvtt_state()
+                b.assets_loaded = true
+                assert jei_open_recipes_for(mut b.state, jvtt_key("wooden_pickaxe"))
+                b.pending_transfer_v2 = .Some(net.JeiTransferC2sV2 {
+                    player_entity_id: 0u64
+                    screen_id: 0u32
+                    screen_rev: 0u32
+                    recipe_id: 1u32
+                    category_hash: 0u64
+                    mode: .CraftOne
+                    allow_partial_ghost: false
+                })
+                jhk_release_live_box(handle, persisted, move b)
+            }
+            _ => { assert false }
+        }
+        // The dirt goes to the inventory, and nothing else happens until it is gone. No key is pressed.
+        on_client_tick()
+        assert jvtt_actions(sim) == 1u64
+        on_client_tick()
+        assert jvtt_actions(sim) == 1u64
+        assert jvtt_recipes_open()
+        slots[1u64] = jvtt_stack(0u64, 0i64)
+        jvtt_menu(sim, slots.view_of())
+        on_client_tick()
+        // Five cells of three clicks: take the stack, place one, put the rest back.
+        assert jvtt_actions(sim) == 16u64
+        assert !jvtt_recipes_open()
+        on_client_tick()
+        assert jvtt_actions(sim) == 16u64
+        on_shutdown()
+    }
+}

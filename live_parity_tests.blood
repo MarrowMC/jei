@@ -22,7 +22,7 @@ priv fn jlp_t_tap_key(
     sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
     code: u32,
     mods: u8,
-) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
+) needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.MenuWrite, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     jlp_t_set_mods(sim, mods)
     marrow.sim_set_key(sim, code, true)
     if code == marrow.KEY_ESCAPE {
