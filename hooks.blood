@@ -2,7 +2,7 @@ namespace jei
 
 // Canonical 0-argument SDK v2 `bmod_entry` hook entrypoints for JEI (`mods/jei`),
 // matching `mods/jei/marrow.blood`:
-//   caps:  [.Render, .WorldRead, .WorldWrite, .Input, .Hud, .Assets, .Net]
+//   caps:  [.Render, .WorldRead, .WorldWrite, .Input, .MenuWrite, .Hud, .Assets, .Net]
 //   hooks: [.Init, .Shutdown, .ClientTick, .Hud2d, .Input, .NetC2s, .NetS2c,
 //           .WorldLoad, .WorldSave, .WorldRenderInstanced]
 //
@@ -877,6 +877,8 @@ priv struct JhkLiveBox {
     pub always_show: bool
     /// Queued extended v2 `[+]` recipe transfer packet flushed by `jhk_flush_net_v2`.
     pub pending_transfer_v2: Option<net.JeiTransferC2sV2>
+    /// In-flight client-side transfer into a vanilla crafting grid (see `vanilla_transfer.blood`).
+    pub vanilla_transfer: Option<JvtPending>
     /// Interned `MCP1` component patch table backing synthesized vanilla item subtypes.
     pub component_intern: component.ComponentInternTable
     /// `true` once a valid `VCAT` v1 vanilla registry catalog has been ingested.
@@ -1150,6 +1152,7 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         had_explicit_mcnt: false
         always_show: false
         pending_transfer_v2: .None
+        vanilla_transfer: .None
         component_intern: component.ComponentInternTable.new()
         vcat_loaded: false
         vcat_hex_len: 0u64
@@ -1908,6 +1911,7 @@ priv fn jhk_ensure_assets_loaded(
     if box_val.assets_loaded {
         return
     }
+    box_val.vanilla_transfer = .None
     let locale: str = marrow.Save.cfg_get(JEI_CFG_LOCALE, text.MLOC2_DEFAULT_LOCALE)
     if locale.len() > 0u64 {
         box_val.state.locale = move locale
@@ -4761,6 +4765,7 @@ priv fn jhk_close_modals_on_screen_change(
             && cur_excl.w > 0.0f32
             && (cur_excl.w != box_val.prev_center_excl.w || cur_excl.h != box_val.prev_center_excl.h)
         if closed || switched_id || switched_vkind || switched_excl {
+            box_val.vanilla_transfer = .None
             if box_val.state.recipe_modal.visible
                 || box_val.state.dag_modal.visible
                 || box_val.state.active_category_hash != 0u64
@@ -5209,6 +5214,7 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } 
             box_val.sort_bookmarks_first = box_val.config.recipe_sort_bookmarks
             box_val.sort_craftable_first = box_val.config.recipe_sort_craftable
             box_val.pending_transfer_v2 = .None
+            box_val.vanilla_transfer = .None
             box_val.pending_give_ex.clear()
             box_val.last_transfer_recipe_id = 0u32
             box_val.last_transfer_missing_mask = 0u64
@@ -6069,7 +6075,7 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
 /// `std.hot` box in O(1) RAM without per-tick `MTLV` re-encode or snapshot blob writes.
 /// `KEY_ESCAPE` shares `esc_tap_latched` / `prev_keys_mask` with `on_input` so real GLFW presses
 /// and synthetic agent taps blur focused search first and then close the top JEI modal without duplication.
-pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.Save } {
+pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.MenuWrite, marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.Save } {
     let now_ms: u64 = marrow.Core.wall_time_ns() / 1_000_000u64
     let _dt: f32 = marrow.Core.dt()
     let mods: u8 = marrow.Input.mods_mask()
@@ -6132,6 +6138,11 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 box_val.state.last_now_ms = now_ms
                 jhk_capture_snapshot(box_val.state, mut box_val.snap)
                 box_val.snap_dirty = true
+            }
+            if raw_screen_open {
+                jvt_step(mut box_val, now_ms)
+            } else {
+                box_val.vanilla_transfer = .None
             }
 
             let always_show: bool = jhk_read_always_show(box_val.always_show)
@@ -6469,6 +6480,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             if bmk_changed {
                 box_val.bookmark_bom_dirty = true
             }
+            jvt_take_queued(mut box_val, now_ms)
             let _: u32 = jhk_flush_net_v2(mut box_val)
             let not_typing: bool = prev_focus != KeyFocus.TextInput
             let profile_changed: bool = bmk_changed
@@ -7751,7 +7763,7 @@ priv fn jhk_render_hud_frame(
     mods: u8,
     host_screen_open: bool,
     vanilla_kind: u8,
-) -> (bool, bool) needs { marrow.Ui, marrow.Input, marrow.Net, marrow.WorldRead, marrow.Save } {
+) -> (bool, bool) needs { marrow.Core, marrow.Ui, marrow.Input, marrow.Net, marrow.WorldRead, marrow.Save } {
     if box_val.state.recipe_modal.visible && !jhk_is_pause_cycling_held(box_val.config, mods) {
         let _: bool = jei_advance_tag_cycle(mut box_val.state, box_val.state.last_now_ms)
     }
@@ -8273,6 +8285,7 @@ priv fn jhk_render_hud_frame(
         box_val.prev_hotbar_active = false
     }
 
+    jvt_take_queued(mut box_val, now_ms)
     let _: u32 = jhk_flush_net_v2(mut box_val)
     (changed, profile_changed)
 }
@@ -8990,6 +9003,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
     match jhk_try_claim_existing() {
         .Ready { handle, persisted, slot } => {
             let box_val: JhkLiveBox = move slot
+            box_val.vanilla_transfer = .None
             if !jei_hooks_world_load(mut box_val.state) {
                 let stale: bool = box_val.world_loaded || box_val.profile_dirty
                 if !stale {

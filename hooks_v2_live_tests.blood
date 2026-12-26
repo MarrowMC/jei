@@ -1059,6 +1059,7 @@ priv fn jvl_t_tap_ctrl_o(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) 
     marrow.Ui,
     marrow.Gpu,
     marrow.Input,
+    marrow.MenuWrite,
     marrow.Assets,
     marrow.Data,
     marrow.Net,
