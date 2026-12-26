@@ -889,9 +889,8 @@ test "jei_v2_live_ipc_transfer_flash_ghost_close_cheat_icons_and_bookmarks" {
             marrow.sim_push_packet(sim, ch_u, 7u32, util_raw.view_of())
             on_net_c2s()
             assert jei_load_live_snapshot().utility_rejected == 1u32
-            // Accepted with OP + cheat_enabled auth.
-            let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
-            assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+            // Accepted with live OP permission level (no JEI_SAVE_KEY_AUTH needed).
+            marrow.sim_set_player_perm_level(sim, 7u32, 2u8)
             marrow.sim_push_packet(sim, ch_u, 7u32, util_raw.view_of())
             on_net_c2s()
             assert jei_load_live_snapshot().utility_accepted == 1u32
@@ -4205,10 +4204,26 @@ test "jei_v2_264_net_c2s_yields_transfer_and_ghost_to_marrow_screen" {
         let sn0: JeiLiveSnapshot = jei_load_live_snapshot()
         assert sn0.c2s_processed == 0u32
         assert sn0.utility_rejected == 1u32
-        let sent_cnt0: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(sim, |mut s: marrow.SimState| -> u64 {
-            s.sent.len()
-        })
-        assert sent_cnt0 == 0u64
+        let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+        let (xfer_sent0, fb_ok0): (u64, bool) = std.sync.Shared.with_mutex<marrow.SimState, (u64, bool)>(
+            sim,
+            |mut s: marrow.SimState| -> (u64, bool) {
+                let xf: u64 = 0u64
+                let i: u64 = 0u64
+                while i < s.sent.len() {
+                    if s.sent[i].channel == ch_xfer || s.sent[i].channel == ch_ghost {
+                        xf += 1u64
+                    }
+                    i += 1u64
+                }
+                let ok: bool = s.sent.len() == 1u64
+                    && s.sent[0u64].channel == ch_fb
+                    && decode_cheat_feedback_packet(s.sent[0u64].payload.view_of()) == .Some(.InsufficientPerm)
+                s.sent.clear()
+                (xf, ok)
+            },
+        )
+        assert xfer_sent0 == 0u64 && fb_ok0
 
         // Even with JEI_SAVE_KEY_AUTH staged, ui.marrow_screen_open == "1" still yields to the machine mod.
         let auth_reach: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: false, cheat_enabled: false })

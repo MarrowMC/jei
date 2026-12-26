@@ -1285,10 +1285,11 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
 
         let auth_blob: [u8; 4] = jei_encode_net_auth(JeiNetAuth {
             can_reach: true
-            sender_is_op: true
-            cheat_enabled: true
+            sender_is_op: false
+            cheat_enabled: false
         })
         assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_blob)
+        marrow.sim_set_player_perm_level(sim, 7u32, 2u8)
         let give_pkt2: UtilityPacket = UtilityPacket.new(2u32, UtilityAction.GiveItem(k_osm, 12i64))
         let give_raw2: [u8; 36] = UtilityPacket.encode(give_pkt2)
         marrow.sim_push_packet(sim, util_ch, 7u32, give_raw2)

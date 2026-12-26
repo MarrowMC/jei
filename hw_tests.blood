@@ -386,12 +386,7 @@ test "jei_hw_net_c2s_executes_transfer_v2_and_cheat_policy" {
         assert jei_load_live_snapshot().utility_rejected == 1u32
         assert jei_load_live_snapshot().utility_accepted == 0u32
 
-        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth {
-            can_reach: true
-            sender_is_op: true
-            cheat_enabled: true
-        })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, 9u32, 2u8)
         marrow.sim_push_packet(sim, ch_util, 9u32, give_req)
         on_net_c2s()
         assert jei_load_live_snapshot().utility_accepted == 1u32

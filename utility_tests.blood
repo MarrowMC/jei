@@ -381,7 +381,7 @@ test "utility_jut2_on_net_c2s_and_queue_meta_hash_hardening" {
         reset_jei_live_state()
         on_init()
 
-        // 1. Fail-closed when JEI_SAVE_KEY_AUTH is absent.
+        // 1. Fail-closed when caller has default perm_level 0 and is not in creative mode.
         let pkt_150: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.new(k_iron, 150i64, .Inventory))
         marrow.sim_push_packet(sim, ch_u, pid, pkt_150)
         on_net_c2s()
@@ -390,8 +390,7 @@ test "utility_jut2_on_net_c2s_and_queue_meta_hash_hardening" {
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
 
         // 2. Authorized JUT2 Inventory give of 150 grants 64 + 64 + 22 (not truncated to 64).
-        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, pid, 2u8)
         marrow.sim_push_packet(sim, ch_u, pid, pkt_150)
         on_net_c2s()
         assert jei_load_live_snapshot().utility_accepted == 1u32
@@ -501,7 +500,7 @@ test "utility_jut1_on_net_c2s_hardening_and_rollback" {
             assert false
         }
 
-        // 1. Fail-closed when JEI_SAVE_KEY_AUTH is absent.
+        // 1. Fail-closed when caller has default perm_level 0 and is not in creative mode.
         let pkt_iron_150: [u8; 36] = UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_iron, 150i64)))
         marrow.sim_push_packet(sim, ch_u, pid, pkt_iron_150)
         on_net_c2s()
@@ -509,8 +508,7 @@ test "utility_jut1_on_net_c2s_hardening_and_rollback" {
         assert s0.utility_accepted == 0u32 && s0.utility_rejected == 1u32 && s0.c2s_processed == 0u32
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 0u16))
 
-        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, pid, 2u8)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.sent.clear() })
 
         // 2. Authorized JUT1 GiveItem honors catalog max_stack = 16 (40 -> 16 + 16 + 8).
@@ -562,7 +560,7 @@ test "utility_jut1_on_net_c2s_hardening_and_rollback" {
         assert marrow.WorldRead.player_slot_get(pid, 6u16).amount == 64i64
         assert marrow.WorldRead.player_slot_get(pid, 7u16).amount == 32i64
 
-        // 7. Unknown sender_id fails set_player_slot and increments utility_rejected (not accepted).
+        // 7. Unknown sender_id is rejected before WorldWrite and emits no feedback packet.
         marrow.sim_push_packet(sim, ch_u, 999u32, UtilityPacket.encode(UtilityPacket.new(6u32, .GiveItem(k_iron, 1i64))))
         on_net_c2s()
         let s6: JeiLiveSnapshot = jei_load_live_snapshot()
@@ -587,20 +585,21 @@ test "utility_jut1_on_net_c2s_hardening_and_rollback" {
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, UTILITY_PLAYER_CARRIED_SLOT))
 
         // 9. Direct helper rejects count > JHK_MAX_GIVE_COUNT without silent clamping.
-        let (policy, caller): (ServerCheatPolicy, CheatCallerContext) =
-            jhk_cheat_policy_and_caller(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
+        let policy: ServerCheatPolicy = ServerCheatPolicy.defaults()
+        let .Some(caller) = jhk_resolve_cheat_caller(pid) else { assert false; return }
         let empty_cat: JeiCatalog = JeiCatalog.new()
         let over_req: CheatGiveRequest = CheatGiveRequest.new(k_iron, JHK_MAX_GIVE_COUNT + 1i64, .Inventory)
         assert jhk_apply_cheat_give_v2(empty_cat, pid, over_req, caller, policy) == .InvalidRequest
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid, 8u16))
 
-        // 10. Other authorized JUT1 actions remain accepted.
+        // 10. Other authorized JUT1 actions remain accepted for OP.
         marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(9u32, .TimeNoon)))
         on_net_c2s()
         let s9: JeiLiveSnapshot = jei_load_live_snapshot()
         assert s9.utility_accepted == 5u32 && s9.utility_rejected == 5u32 && s9.c2s_processed == 5u32
 
-        // 11. All 4 post-validation JUT1 rejections emitted InvalidRequest feedback on ch_fb.
+        // 11. The 3 rejections for known player `pid` emitted InvalidRequest feedback on ch_fb
+        //     (unknown sender 999 emits no feedback packet).
         let (fb_total, fb_invalid): (u64, u64) = std.sync.Shared.with_mutex<marrow.SimState, (u64, u64)>(
             sim,
             |mut s: marrow.SimState| -> (u64, u64) {
@@ -619,7 +618,393 @@ test "utility_jut1_on_net_c2s_hardening_and_rollback" {
                 (tot, inv)
             },
         )
-        assert fb_total == 4u64 && fb_invalid == 4u64
+        assert fb_total == 3u64 && fb_invalid == 3u64
+
+        on_shutdown()
+    }
+}
+
+priv fn ut_t_set_mode(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    pid: u32,
+    game_mode: u8,
+) {
+    let v: marrow.PlayerVitals = marrow.player_vitals_empty()
+    v.game_mode = game_mode
+    marrow.sim_set_player_vitals(sim, pid, .Some(v))
+}
+
+priv fn ut_t_take_feedback(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    ch_fb: u64,
+) -> Vec<(u32, Option<CheatDenyReason>)> {
+    std.sync.Shared.with_mutex<marrow.SimState, Vec<(u32, Option<CheatDenyReason>)>>(
+        sim,
+        |mut s: marrow.SimState| -> Vec<(u32, Option<CheatDenyReason>)> {
+            let out: Vec<(u32, Option<CheatDenyReason>)> = Vec.new<(u32, Option<CheatDenyReason>)>()
+            let i: u64 = 0u64
+            while i < s.sent.len() {
+                if s.sent[i].channel == ch_fb {
+                    let target_pid: u32 = match s.sent[i].target {
+                        .Player { player_id } => player_id,
+                        _ => 0u32,
+                    }
+                    let dec: Option<CheatDenyReason> = decode_cheat_feedback_packet(s.sent[i].payload.view_of())
+                    out.push((target_pid, dec))
+                }
+                i += 1u64
+            }
+            s.sent.clear()
+            out
+        },
+    )
+}
+
+test "utility_live_auth_matrix_and_multiplayer_hardening" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+
+    let origin: marrow.Vec3d = marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 }
+    let pid_op: u32 = 11u32
+    let pid_cr: u32 = 12u32
+    let pid_sv: u32 = 13u32
+    let pid_ad: u32 = 14u32
+    let pid_sp: u32 = 15u32
+    let pid_uk: u32 = 16u32
+    let pid_mod: u32 = 17u32
+    let _ = marrow.sim_add_player(sim, pid_op, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_cr, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_sv, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_ad, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_sp, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_uk, 0i32, origin)
+    let _ = marrow.sim_add_player(sim, pid_mod, 0i32, origin)
+
+    marrow.sim_set_player_perm_level(sim, pid_op, 2u8)
+    ut_t_set_mode(sim, pid_op, marrow.GAME_MODE_SURVIVAL)
+    marrow.sim_set_player_perm_level(sim, pid_cr, 0u8)
+    ut_t_set_mode(sim, pid_cr, marrow.GAME_MODE_CREATIVE)
+    ut_t_set_mode(sim, pid_sv, marrow.GAME_MODE_SURVIVAL)
+    ut_t_set_mode(sim, pid_ad, marrow.GAME_MODE_ADVENTURE)
+    ut_t_set_mode(sim, pid_sp, marrow.GAME_MODE_SPECTATOR)
+    ut_t_set_mode(sim, pid_uk, marrow.GAME_MODE_UNKNOWN)
+    marrow.sim_set_player_perm_level(sim, pid_mod, 1u8)
+    ut_t_set_mode(sim, pid_mod, marrow.GAME_MODE_SURVIVAL)
+
+    // Stage privileged LOCAL_PLAYER_ID (0) and orphan perm_level on unknown 999 to prove
+    // neither can ever authenticate through on_net_c2s.
+    marrow.sim_set_player_perm_level(sim, marrow.LOCAL_PLAYER_ID, 4u8)
+    ut_t_set_mode(sim, marrow.LOCAL_PLAYER_ID, marrow.GAME_MODE_CREATIVE)
+    marrow.sim_set_player_perm_level(sim, 999u32, 4u8)
+
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    assert ch_fb == 3191332352070769801u64
+
+    let k_dia: u64 = content.canonical_item_hash("minecraft", "diamond")
+    let k_cmd: u64 = content.canonical_item_hash("minecraft", "command_block")
+    let k_stone: u64 = content.canonical_item_hash("minecraft", "stone")
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // Confirm JEI_SAVE_KEY_AUTH is completely absent.
+        let probe: [u8; 4] = [0u8; 4]
+        assert marrow.Save.load_blob(JEI_SAVE_KEY_AUTH, mut probe) <= 0i64
+
+        // 1. OP survival (perm_level 2) is allowed for JUP1 give, JUT2 give (incl. meta_id
+        //    and operator item), TrashCursor, and OP-only utility actions without JEI_SAVE_KEY_AUTH.
+        marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_dia, 2i64))))
+        marrow.sim_push_packet(sim, ch_u, pid_op, encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.to_hotbar(k_cmd, 1i64, 1u8), content.RES_KIND_ITEM, 0x0000_0007u32,
+        )))
+        marrow.sim_push_packet(sim, ch_u, pid_op, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 1i64, .MousePickup)))
+        marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(2u32, .TrashCursor)))
+        marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(3u32, .TimeNoon)))
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == 5u32
+        assert jei_load_live_snapshot().utility_rejected == 0u32
+        assert marrow.WorldRead.player_slot_get(pid_op, 0u16).amount == 2i64
+        let op_cmd: marrow.StackHandle = marrow.WorldRead.player_slot_get(pid_op, 1u16)
+        assert op_cmd.key.bits == k_cmd && op_cmd.amount == 1i64 && op_cmd.aux_val == 7u64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_op, UTILITY_PLAYER_CARRIED_SLOT))
+        assert ut_t_take_feedback(sim, ch_fb).len() == 0u64
+
+        // Air variants are rejected even for OP.
+        let air_ids: [str; 3] = ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"]
+        let ai: u64 = 0u64
+        while ai < 3u64 {
+            let ka: u64 = prim.id_hash_full(air_ids[ai])
+            marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(10u32 + ai.to_u32(), .GiveItem(ka, 1i64))))
+            ai += 1u64
+        }
+        on_net_c2s()
+        let fb_air: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_air.len() == 3u64
+        assert fb_air[0u64] == (pid_op, .Some(.InvalidRequest))
+        assert fb_air[1u64] == (pid_op, .Some(.InvalidRequest))
+        assert fb_air[2u64] == (pid_op, .Some(.InvalidRequest))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_op, 2u16))
+
+        // 2. Creative non-OP (perm_level 0) may give plain items (JUP1 and JUT2) and trash cursor.
+        marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_dia, 4i64))))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.to_hotbar(k_stone, 8i64, 2u8)))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 1i64, .MousePickup)))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(2u32, .TrashCursor)))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_cr, 0u16).amount == 4i64
+        assert marrow.WorldRead.player_slot_get(pid_cr, 2u16).amount == 8i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, UTILITY_PLAYER_CARRIED_SLOT))
+        assert ut_t_take_feedback(sim, ch_fb).len() == 0u64
+
+        // Creative non-OP is DENIED non-zero meta_id (both JVM-range and Blood-range MCP1 IDs).
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.to_hotbar(k_dia, 1i64, 3u8), content.RES_KIND_ITEM, 1u32,
+        )))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.with_subtype(
+            CheatGiveRequest.to_hotbar(k_dia, 1i64, 4u8), content.RES_KIND_ITEM, 0x8000_0001u32,
+        )))
+        on_net_c2s()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, 3u16))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, 4u16))
+        let fb_meta: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_meta.len() == 2u64
+        assert fb_meta[0u64] == (pid_cr, .Some(.InsufficientPerm))
+        assert fb_meta[1u64] == (pid_cr, .Some(.InsufficientPerm))
+
+        // Creative non-OP is DENIED all vanilla operator-only items via both JUP1 and JUT2.
+        let op_items: [str; 12] = [
+            "minecraft:command_block", "minecraft:chain_command_block",
+            "minecraft:repeating_command_block", "minecraft:command_block_minecart",
+            "minecraft:jigsaw", "minecraft:structure_block",
+            "minecraft:structure_void", "minecraft:debug_stick",
+            "minecraft:barrier", "minecraft:light",
+            "minecraft:test_block", "minecraft:test_instance_block",
+        ]
+        let oi: u64 = 0u64
+        while oi < 12u64 {
+            let ko: u64 = prim.id_hash_full(op_items[oi])
+            marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(20u32 + oi.to_u32(), .GiveItem(ko, 1i64))))
+            marrow.sim_push_packet(sim, ch_u, pid_cr, encode_cheat_give_packet(CheatGiveRequest.to_hotbar(ko, 1i64, 5u8)))
+            oi += 1u64
+        }
+        on_net_c2s()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, 1u16))
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_cr, 5u16))
+        let fb_opi: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_opi.len() == 24u64
+        let fi: u64 = 0u64
+        while fi < 24u64 {
+            assert fb_opi[fi] == (pid_cr, .Some(.InsufficientPerm))
+            fi += 1u64
+        }
+
+        // Creative non-OP is DENIED OP-only utility actions (time/weather/heal/gamemode/magnet/save).
+        let op_actions: [UtilityAction; 9] = [
+            .TimeDawn, .TimeNoon, .ToggleRain, .Heal,
+            .ModeSurvival, .ModeCreative, .ModeAdventure,
+            .MagnetToggle, .LoadSaveSlot(0u8),
+        ]
+        let acc_before_op_act: u32 = jei_load_live_snapshot().utility_accepted
+        let oai: u64 = 0u64
+        while oai < 9u64 {
+            marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(50u32 + oai.to_u32(), op_actions[oai])))
+            oai += 1u64
+        }
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == acc_before_op_act
+        let fb_opa: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_opa.len() == 9u64
+        let fai: u64 = 0u64
+        while fai < 9u64 {
+            assert fb_opa[fai] == (pid_cr, .Some(.InsufficientPerm))
+            fai += 1u64
+        }
+
+        // 3. Non-OP survival, adventure, spectator, unknown mode, and perm_level 1 moderator are all denied.
+        let denied_pids: [u32; 5] = [pid_sv, pid_ad, pid_sp, pid_uk, pid_mod]
+        let di: u64 = 0u64
+        while di < 5u64 {
+            let dp: u32 = denied_pids[di]
+            assert marrow.WorldWrite.set_carried(dp, marrow.StackHandle {
+                key: resource.key_from_bits(k_stone), amount: 3i64, aux_val: 0u64,
+            })
+            marrow.sim_push_packet(sim, ch_u, dp, UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_dia, 1i64))))
+            marrow.sim_push_packet(sim, ch_u, dp, encode_cheat_give_packet(CheatGiveRequest.to_hotbar(k_dia, 1i64, 0u8)))
+            marrow.sim_push_packet(sim, ch_u, dp, UtilityPacket.encode(UtilityPacket.new(2u32, .TrashCursor)))
+            marrow.sim_push_packet(sim, ch_u, dp, UtilityPacket.encode(UtilityPacket.new(3u32, .TimeNoon)))
+            on_net_c2s()
+            assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(dp, 0u16))
+            assert marrow.WorldRead.player_slot_get(dp, UTILITY_PLAYER_CARRIED_SLOT).amount == 3i64
+            let fb_d: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+            assert fb_d.len() == 4u64
+            let k: u64 = 0u64
+            while k < 4u64 {
+                assert fb_d[k] == (dp, .Some(.InsufficientPerm))
+                k += 1u64
+            }
+            di += 1u64
+        }
+
+        // 4. Staged JEI_SAVE_KEY_AUTH can never bypass live WorldRead authorization.
+        let spoof_auth: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
+        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, spoof_auth)
+        marrow.sim_push_packet(sim, ch_u, pid_sv, UtilityPacket.encode(UtilityPacket.new(9u32, .GiveItem(k_dia, 1i64))))
+        marrow.sim_push_packet(sim, ch_u, pid_sv, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 1i64, .Inventory)))
+        on_net_c2s()
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_sv, 0u16))
+        let fb_spoof: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_spoof.len() == 2u64
+        assert fb_spoof[0u64] == (pid_sv, .Some(.InsufficientPerm))
+        assert fb_spoof[1u64] == (pid_sv, .Some(.InsufficientPerm))
+
+        // 5. Same-tick multi-player isolation: OP and non-OP survival evaluated independently.
+        marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(90u32, .GiveItem(k_dia, 3i64))))
+        marrow.sim_push_packet(sim, ch_u, pid_sv, UtilityPacket.encode(UtilityPacket.new(91u32, .GiveItem(k_dia, 3i64))))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_op, 0u16).amount == 5i64
+        assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(pid_sv, 0u16))
+        let fb_mix: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_mix.len() == 1u64 && fb_mix[0u64] == (pid_sv, .Some(.InsufficientPerm))
+
+        // 6. Immediate revocation after de-op and creative -> survival switch.
+        marrow.sim_set_player_perm_level(sim, pid_op, 0u8)
+        ut_t_set_mode(sim, pid_cr, marrow.GAME_MODE_SURVIVAL)
+        marrow.sim_push_packet(sim, ch_u, pid_op, UtilityPacket.encode(UtilityPacket.new(92u32, .GiveItem(k_dia, 1i64))))
+        marrow.sim_push_packet(sim, ch_u, pid_cr, UtilityPacket.encode(UtilityPacket.new(93u32, .GiveItem(k_dia, 1i64))))
+        on_net_c2s()
+        assert marrow.WorldRead.player_slot_get(pid_op, 0u16).amount == 5i64
+        assert marrow.WorldRead.player_slot_get(pid_cr, 0u16).amount == 4i64
+        let fb_rev: Vec<(u32, Option<CheatDenyReason>)> = ut_t_take_feedback(sim, ch_fb)
+        assert fb_rev.len() == 2u64
+        assert fb_rev[0u64] == (pid_op, .Some(.InsufficientPerm))
+        assert fb_rev[1u64] == (pid_cr, .Some(.InsufficientPerm))
+
+        // 7. sender_id == 0 (LOCAL_PLAYER_ID), S2C target sentinels, and unknown 999 are all
+        //    denied with zero feedback packets sent (never broadcasts or aliases local host).
+        let bad_senders: [u32; 5] = [
+            marrow.LOCAL_PLAYER_ID,
+            JHK_NET_TARGET_TRACKING,
+            JHK_NET_TARGET_SKIP_LOCAL,
+            JHK_NET_TARGET_BROADCAST,
+            999u32,
+        ]
+        let rej_before_bad: u32 = jei_load_live_snapshot().utility_rejected
+        let acc_before_bad: u32 = jei_load_live_snapshot().utility_accepted
+        let bi: u64 = 0u64
+        while bi < 5u64 {
+            let bs: u32 = bad_senders[bi]
+            marrow.sim_push_packet(sim, ch_u, bs, UtilityPacket.encode(UtilityPacket.new(100u32 + bi.to_u32(), .GiveItem(k_dia, 1i64))))
+            marrow.sim_push_packet(sim, ch_u, bs, encode_cheat_give_packet(CheatGiveRequest.new(k_dia, 1i64, .Inventory)))
+            marrow.sim_push_packet(sim, ch_u, bs, UtilityPacket.encode(UtilityPacket.new(110u32 + bi.to_u32(), .TimeNoon)))
+            bi += 1u64
+        }
+        on_net_c2s()
+        assert jei_load_live_snapshot().utility_accepted == acc_before_bad
+        assert jei_load_live_snapshot().utility_rejected == rej_before_bad + 15u32
+        let sent_after_bad: u64 = std.sync.Shared.with_mutex<marrow.SimState, u64>(
+            sim, |mut s: marrow.SimState| -> u64 { s.sent.len() },
+        )
+        assert sent_after_bad == 0u64
+
+        on_shutdown()
+    }
+}
+
+test "utility_feedback_channel_drained_on_net_s2c_and_malformed_ignored" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+
+    let pid: u32 = 21u32
+    let _ = marrow.sim_add_player(sim, pid, 0i32, marrow.Vec3d { x: 0.0f64, y: 64.0f64, z: 0.0f64 })
+    ut_t_set_mode(sim, pid, marrow.GAME_MODE_SURVIVAL)
+
+    let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
+    let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let k_dia: u64 = content.canonical_item_hash("minecraft", "diamond")
+    let rbuf: [u8; 32] = [0u8; 32]
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+
+        // 1. Malformed, truncated, and oversized packets are consumed (0 unread) and ignored.
+        let empty: [u8; 0] = []
+        let short1: [u8; 1] = [3u8]
+        let long3: [u8; 3] = [3u8, 0u8, 0u8]
+        let long32: [u8; 32] = [3u8; 32]
+        let bad_pad: [u8; 2] = [3u8, 1u8]
+        let bad_code: [u8; 2] = [7u8, 0u8]
+        let bad_max: [u8; 2] = [255u8, 0u8]
+        marrow.sim_push_packet(sim, ch_fb, 0u32, empty)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, short1)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, long3)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, long32)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, bad_pad)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, bad_code)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, bad_max)
+        on_net_s2c()
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+        assert jei_load_live_snapshot().s2c_processed == 0u32
+        assert jhk_inspect_toast() == ""
+
+        // 2. Valid `.None` feedback drains cleanly without setting a toast.
+        marrow.sim_push_packet(sim, ch_fb, 0u32, encode_cheat_feedback_packet(.None))
+        on_net_s2c()
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+        assert jei_load_live_snapshot().s2c_processed == 1u32
+        assert jhk_inspect_toast() == ""
+
+        // 3. Valid denial reasons surface the matching toast, and trailing malformed packets
+        //    do not overwrite or clear it.
+        marrow.sim_push_packet(sim, ch_fb, 0u32, encode_cheat_feedback_packet(.ServerDisabled))
+        marrow.sim_push_packet(sim, ch_fb, 0u32, encode_cheat_feedback_packet(.RequiresCreative))
+        marrow.sim_push_packet(sim, ch_fb, 0u32, bad_code)
+        marrow.sim_push_packet(sim, ch_fb, 0u32, short1)
+        on_net_s2c()
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+        assert jei_load_live_snapshot().s2c_processed == 3u32
+        assert jhk_inspect_toast() == UTILITY_CHAT_ERR_NOT_CREATIVE
+
+        // 4. End-to-end C2S denial (default Inventory-mode JUP1) -> S2C feedback drain -> toast.
+        marrow.sim_push_packet(sim, ch_u, pid, UtilityPacket.encode(UtilityPacket.new(1u32, .GiveItem(k_dia, 1i64))))
+        on_net_c2s()
+        let wire_fb: Vec<u8> = std.sync.Shared.with_mutex<marrow.SimState, Vec<u8>>(
+            sim,
+            |mut s: marrow.SimState| -> Vec<u8> {
+                assert s.sent.len() == 1u64
+                assert s.sent[0u64].channel == ch_fb
+                let out: Vec<u8> = Vec.with_capacity<u8>(s.sent[0u64].payload.len())
+                let i: u64 = 0u64
+                while i < s.sent[0u64].payload.len() {
+                    out.push(s.sent[0u64].payload[i])
+                    i += 1u64
+                }
+                s.sent.clear()
+                out
+            },
+        )
+        marrow.sim_push_packet(sim, ch_fb, 0u32, wire_fb.view_of())
+        on_net_s2c()
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
+        assert jei_load_live_snapshot().s2c_processed == 4u32
+        assert jhk_inspect_toast() == UTILITY_CHAT_ERR_NOT_OP
+
+        // 5. Bounded drain caps each on_net_s2c() call at JHK_MAX_S2C_FEEDBACK_DRAIN (256),
+        //    and the next call drains the remainder to 0 unread.
+        let total: u32 = JHK_MAX_S2C_FEEDBACK_DRAIN + 5u32
+        let n: u32 = 0u32
+        while n < total {
+            marrow.sim_push_packet(sim, ch_fb, 0u32, encode_cheat_feedback_packet(.InvalidRequest))
+            n += 1u32
+        }
+        on_net_s2c()
+        assert jei_load_live_snapshot().s2c_processed == 4u32 + JHK_MAX_S2C_FEEDBACK_DRAIN
+        assert jhk_inspect_toast() == UTILITY_CHAT_ERR_INVALID_REQ
+        on_net_s2c()
+        assert jei_load_live_snapshot().s2c_processed == 4u32 + total
+        assert marrow.Net.recv(ch_fb, mut rbuf) is .None
 
         on_shutdown()
     }

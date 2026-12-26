@@ -31,7 +31,9 @@ pub const JEI_SAVE_KEY_LIVE_STATE: u64 = 0x4A45_494C_5653_3031u64
 /// `marrow.Save` blob key storing an optional 28-byte staged camera pose (`"JEICAM01"`).
 pub const JEI_SAVE_KEY_CAMERA: u64 = 0x4A45_4943_414D_3031u64
 
-/// `marrow.Save` blob key storing optional 4-byte server auth flags (`"JEIAUTH1"`).
+/// `marrow.Save` blob key storing optional 4-byte staged container-reach flags (`"JEIAUTH1"`).
+/// `on_net_c2s` reads only `JEI_AUTH_FLAG_CAN_REACH` from this blob; `UTILITY_CHANNEL`
+/// authorization always uses live `marrow.WorldRead` permissions for the packet sender.
 pub const JEI_SAVE_KEY_AUTH: u64 = 0x4A45_4941_5554_4831u64
 
 /// `marrow.Save` blob key caching the most recent validated C2S transfer packet (`"JEIXFR01"`).
@@ -185,10 +187,12 @@ pub const JEI_LIVE_MAX_QUERY_BYTES: u64 = 256u64
 /// `JeiNetAuth` flag bit granting container reach validation (`can_reach`).
 pub const JEI_AUTH_FLAG_CAN_REACH: u32 = 1u32 << 0u32
 
-/// `JeiNetAuth` flag bit marking the sender as server operator (`sender_is_op`).
+/// `JeiNetAuth` flag bit marking the sender as server operator (`sender_is_op`);
+/// ignored by `on_net_c2s`, which reads live `WorldRead.player_perm_level`.
 pub const JEI_AUTH_FLAG_IS_OP: u32 = 1u32 << 1u32
 
-/// `JeiNetAuth` flag bit enabling server-side cheat mode (`cheat_enabled`).
+/// `JeiNetAuth` flag bit enabling server-side cheat mode (`cheat_enabled`);
+/// ignored by `on_net_c2s`, which enforces `ServerCheatPolicy.defaults()` against live `WorldRead` state.
 pub const JEI_AUTH_FLAG_CHEAT: u32 = 1u32 << 2u32
 
 /// `JeiLiveSnapshot.prev_keys_mask` bit for `marrow.KEY_O`.
@@ -250,6 +254,12 @@ priv const JHK_MAX_CLOT_SECTION_BYTES: i64 = 33_554_432i64
 priv const JHK_TRANSFER_FLASH_MS: u64 = 3_000u64
 priv const JHK_TOAST_MS: u64 = 2_500u64
 priv const JHK_S2C_XFER_BUF_BYTES: u64 = 128u64
+priv const JHK_MAX_UTIL_DRAIN_PER_HOOK: u32 = 256u32
+priv const JHK_MAX_S2C_FEEDBACK_DRAIN: u32 = 256u32
+/// Reserved `PacketArena` S2C target sentinels; never valid C2S player sender IDs.
+priv const JHK_NET_TARGET_TRACKING: u32 = 0x8000_0000u32
+priv const JHK_NET_TARGET_SKIP_LOCAL: u32 = 0x8000_0001u32
+priv const JHK_NET_TARGET_BROADCAST: u32 = 0xFFFF_FFFFu32
 priv const JHK_ALL_MOD_MASK: u8 = marrow.MOD_SHIFT | marrow.MOD_CTRL | marrow.MOD_ALT | marrow.MOD_SUPER
 priv const JHK_MAX_BATCH_BOOKMARK_XFERS: u32 = 16u32
 
@@ -5379,19 +5389,75 @@ pub fn jei_hooks_world_render_instanced(
     total.to_u32()
 }
 
-priv fn jhk_cheat_policy_and_caller(auth: JeiNetAuth) -> (ServerCheatPolicy, CheatCallerContext) {
-    let policy: ServerCheatPolicy = if auth.cheat_enabled {
-        ServerCheatPolicy.op_only()
+@budget(max_heap_allocs: 0)
+priv fn jhk_is_valid_sender_id(sender_id: u32) -> bool {
+    // `LOCAL_PLAYER_ID` (0) aliases the integrated host in `WorldRead` and broadcasts/targets
+    // the local owner in `Net.send_player`; sentinel IDs select tracking/broadcast routing.
+    sender_id != marrow.LOCAL_PLAYER_ID
+        && sender_id != JHK_NET_TARGET_TRACKING
+        && sender_id != JHK_NET_TARGET_SKIP_LOCAL
+        && sender_id != JHK_NET_TARGET_BROADCAST
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_is_air_item_key(key: u64) -> bool {
+    key == prim.id_hash_full("minecraft:air")
+        || key == prim.id_hash_full("minecraft:cave_air")
+        || key == prim.id_hash_full("minecraft:void_air")
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_is_operator_only_item_key(key: u64) -> bool {
+    key == prim.id_hash_full("minecraft:command_block")
+        || key == prim.id_hash_full("minecraft:chain_command_block")
+        || key == prim.id_hash_full("minecraft:repeating_command_block")
+        || key == prim.id_hash_full("minecraft:command_block_minecart")
+        || key == prim.id_hash_full("minecraft:jigsaw")
+        || key == prim.id_hash_full("minecraft:structure_block")
+        || key == prim.id_hash_full("minecraft:structure_void")
+        || key == prim.id_hash_full("minecraft:debug_stick")
+        || key == prim.id_hash_full("minecraft:barrier")
+        || key == prim.id_hash_full("minecraft:light")
+        || key == prim.id_hash_full("minecraft:test_block")
+        || key == prim.id_hash_full("minecraft:test_instance_block")
+}
+
+priv fn jhk_resolve_cheat_caller(sender_id: u32) -> Option<CheatCallerContext> needs { marrow.WorldRead } {
+    if !jhk_is_valid_sender_id(sender_id) {
+        return .None
+    }
+    let vitals_opt: Option<marrow.PlayerVitals> = marrow.WorldRead.player_vitals(sender_id)
+    if vitals_opt is .None && marrow.WorldRead.player_pose(sender_id) is .None {
+        return .None
+    }
+    let raw_perm: u8 = marrow.WorldRead.player_perm_level(sender_id)
+    let perm_level: u8 = if raw_perm > UTILITY_MAX_PERM_LEVEL { UTILITY_MAX_PERM_LEVEL } else { raw_perm }
+    let is_creative: bool = match vitals_opt {
+        .Some(v) => v.game_mode == marrow.GAME_MODE_CREATIVE,
+        .None => false,
+    }
+    .Some(CheatCallerContext {
+        perm_level: perm_level
+        cheat_enabled: true
+        is_creative: is_creative
+        has_give_perm: perm_level >= UTILITY_MIN_PERM_LEVEL
+    })
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_authorize_op_utility(
+    action: UtilityAction,
+    caller: CheatCallerContext,
+    policy: ServerCheatPolicy,
+) -> CheatDenyReason {
+    if !policy.enable_for_op {
+        return .ServerDisabled
+    }
+    if authorize_utility(action, caller.perm_level, caller.cheat_enabled) {
+        .None
     } else {
-        ServerCheatPolicy.disabled()
+        .InsufficientPerm
     }
-    let caller: CheatCallerContext = CheatCallerContext {
-        perm_level: if auth.sender_is_op { UTILITY_MIN_PERM_LEVEL } else { 0u8 }
-        cheat_enabled: auth.cheat_enabled
-        is_creative: false
-        has_give_perm: auth.sender_is_op
-    }
-    (policy, caller)
 }
 
 priv fn jhk_apply_cheat_give_v2(
@@ -5401,8 +5467,25 @@ priv fn jhk_apply_cheat_give_v2(
     caller: CheatCallerContext,
     policy: ServerCheatPolicy,
 ) -> CheatDenyReason needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !jhk_is_valid_sender_id(sender_id) {
+        return .InsufficientPerm
+    }
     if req.count <= 0i64 || req.count > JHK_MAX_GIVE_COUNT || req.key == 0u64 {
         return .InvalidRequest
+    }
+    let reason: CheatDenyReason = validate_cheat_give(req, caller, policy)
+    if reason != .None {
+        return reason
+    }
+    if jhk_is_air_item_key(req.key) {
+        return .InvalidRequest
+    }
+    if caller.perm_level < UTILITY_MIN_PERM_LEVEL {
+        // Non-OP creative callers cannot request server-interned MCP1 patches (host
+        // ComponentInternBridge IDs are server-wide and sequential) or operator-only items.
+        if req.meta_id != 0u32 || jhk_is_operator_only_item_key(req.key) {
+            return .InsufficientPerm
+        }
     }
     let hint_max: u8 = jhk_catalog_max_stack(cat, req.key, req.meta_id)
     apply_cheat_give(sender_id, req, hint_max, caller, policy)
@@ -5418,8 +5501,10 @@ priv fn jhk_record_utility_outcome(
         box_val.snap.utility_accepted += 1u32
         box_val.snap.c2s_processed += 1u32
     } else {
-        let fb: [u8; 2] = encode_cheat_feedback_packet(reason)
-        let _: bool = marrow.Net.send_player(sender_id, ch_fb, fb)
+        if jhk_is_valid_sender_id(sender_id) {
+            let fb: [u8; 2] = encode_cheat_feedback_packet(reason)
+            let _: bool = marrow.Net.send_player(sender_id, ch_fb, fb)
+        }
         box_val.snap.utility_rejected += 1u32
     }
 }
@@ -9252,48 +9337,43 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
 
     let ch_util: u64 = marrow.channel_hash(UTILITY_CHANNEL)
     let ch_fb: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
-    loop {
+    let util_policy: ServerCheatPolicy = ServerCheatPolicy.defaults()
+    let util_drained: u32 = 0u32
+    while util_drained < JHK_MAX_UTIL_DRAIN_PER_HOOK {
         let .Some((sender_id, plen)) = marrow.Net.recv(ch_util, mut buf) else { break }
-        if !auth_loaded {
-            auth = jhk_read_auth()
-            auth_loaded = true
+        util_drained += 1u32
+        let .Some(caller) = jhk_resolve_cheat_caller(sender_id) else {
+            // Reject LOCAL_PLAYER_ID (0), S2C target sentinels, and unknown players without
+            // touching WorldWrite or emitting feedback (0/broadcast would fan out).
+            box_val.snap.utility_rejected += 1u32
+            dirty = true
+            continue
         }
         if plen.to_u64() == UTILITY_PKT_BYTES {
-            let (status, pkt_opt): (u16, Option<UtilityPacket>) =
-                UtilityPacket.validate(buf[0u64..UTILITY_PKT_BYTES], auth.sender_is_op, auth.cheat_enabled)
-            if status == UTILITY_STATUS_OK {
-                if pkt_opt is .Some(pkt) {
-                    let eff_reason: CheatDenyReason = match pkt.action {
-                        .GiveItem(key, count) => {
-                            let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
-                            let req: CheatGiveRequest = CheatGiveRequest.with_subtype(
-                                CheatGiveRequest.new(key, count, .Inventory),
-                                content.RES_KIND_ITEM,
-                                0u32,
-                            )
-                            jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, policy)
-                        },
-                        .TrashCursor => {
-                            let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
-                            apply_delete_carried(sender_id, caller, policy)
-                        },
-                        _ => .None,
-                    }
-                    jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, eff_reason)
-                    dirty = true
-                }
-            } else {
-                box_val.snap.utility_rejected += 1u32
-                dirty = true
+            let eff_reason: CheatDenyReason = match UtilityPacket.decode(buf[0u64..UTILITY_PKT_BYTES]) {
+                .None => .InvalidRequest,
+                .Some(pkt) => match pkt.action {
+                    .GiveItem(key, count) => {
+                        let req: CheatGiveRequest = CheatGiveRequest.with_subtype(
+                            CheatGiveRequest.new(key, count, .Inventory),
+                            content.RES_KIND_ITEM,
+                            0u32,
+                        )
+                        jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, util_policy)
+                    },
+                    .TrashCursor => apply_delete_carried(sender_id, caller, util_policy),
+                    _ => jhk_authorize_op_utility(pkt.action, caller, util_policy),
+                },
             }
+            jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, eff_reason)
+            dirty = true
         } else if plen.to_u64() == UTILITY_GIVE_EX_BYTES {
-            let (policy, caller): (ServerCheatPolicy, CheatCallerContext) = jhk_cheat_policy_and_caller(auth)
             let (_st, req_opt, reason): (u16, Option<CheatGiveRequest>, CheatDenyReason) =
-                validate_cheat_give_packet(buf[0u64..UTILITY_GIVE_EX_BYTES], caller, policy)
+                validate_cheat_give_packet(buf[0u64..UTILITY_GIVE_EX_BYTES], caller, util_policy)
             if reason == .None {
                 if req_opt is .Some(req) {
                     let eff_reason: CheatDenyReason =
-                        jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, policy)
+                        jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, util_policy)
                     jhk_record_utility_outcome(mut box_val, sender_id, ch_fb, eff_reason)
                     dirty = true
                 }
@@ -9317,8 +9397,12 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
 /// screen open. Decodes v1/v2
 /// `JeiTransferC2sV2` requests via
 /// `net.decode_jei_transfer_c2s_compat`, emits `PKT_JEI_TRANSFER_RESULT_S2C` replies on
-/// `RECIPE_TRANSFER_CHANNEL`, validates fail-closed `JEI_SAVE_KEY_AUTH` permissions, and
-/// executes authorized cheat-give requests through `apply_cheat_give` and `ServerCheatPolicy`.
+/// `RECIPE_TRANSFER_CHANNEL` (using `JEI_SAVE_KEY_AUTH` only for `can_reach`), authorizes
+/// `UTILITY_CHANNEL` per packet from live `marrow.WorldRead` (`player_perm_level` and
+/// `player_vitals`) for the host-authenticated `sender_id`, and executes authorized
+/// cheat-give and cursor-trash requests through `apply_cheat_give`, `apply_delete_carried`,
+/// and `ServerCheatPolicy.defaults()` (keeping non-give/non-trash actions, `meta_id != 0`,
+/// and operator-only items restricted to OP level 2+).
 pub fn on_net_c2s() needs { marrow.Core, marrow.Net, marrow.WorldRead, marrow.WorldWrite, marrow.Save } {
     let _tick: u64 = marrow.Core.tick()
     match jhk_acquire_live_box() {
@@ -9374,6 +9458,31 @@ priv fn jhk_drain_transfer_results_channel(
     dirty
 }
 
+priv fn jhk_drain_utility_feedback_channel(
+    mut box_val: JhkLiveBox,
+    now_ms: u64,
+) -> bool needs { marrow.Net } {
+    let dirty: bool = false
+    let ch: u64 = marrow.channel_hash(UTILITY_FEEDBACK_CHANNEL)
+    let rbuf: [u8; 16] = [0u8; 16]
+    let drained: u32 = 0u32
+    while drained < JHK_MAX_S2C_FEEDBACK_DRAIN {
+        let .Some((_sender, plen)) = marrow.Net.recv(ch, mut rbuf) else { break }
+        drained += 1u32
+        if plen.to_u64() != UTILITY_FEEDBACK_BYTES {
+            continue
+        }
+        if decode_cheat_feedback_packet(rbuf[0u64..UTILITY_FEEDBACK_BYTES]) is .Some(reason) {
+            if reason != .None {
+                jhk_set_toast(mut box_val, CheatDenyReason.chat_message(reason), now_ms)
+            }
+            box_val.snap.s2c_processed += 1u32
+            dirty = true
+        }
+    }
+    dirty
+}
+
 priv fn jhk_drain_net_s2c(
     mut box_val: JhkLiveBox,
     now_ms: u64,
@@ -9391,6 +9500,9 @@ priv fn jhk_drain_net_s2c(
         now_ms,
         screen_open,
     ) {
+        dirty = true
+    }
+    if jhk_drain_utility_feedback_channel(mut box_val, now_ms) {
         dirty = true
     }
     let ch: u64 = marrow.channel_hash(JEI_SYNC_CHANNEL)
@@ -9449,7 +9561,9 @@ priv fn jhk_drain_net_s2c(
 }
 
 /// Canonical 0-argument hook entrypoint for `HOOK_NET_S2C`.
-/// Drains `JEI_SYNC_CHANNEL`, validates binary `MRC2` (128-byte signed or 64-byte compact
+/// Drains transfer results (`RECIPE_TRANSFER_CHANNEL`, `JEI_TRANSFER_RESULT_CHANNEL`),
+/// cheat denial feedback (`UTILITY_FEEDBACK_CHANNEL`, surfaced via the JEI toast banner),
+/// and `JEI_SYNC_CHANNEL`, validates binary `MRC2` (128-byte signed or 64-byte compact
 /// via `jei_load_mrcp`), `MCNT`, `MTAG`, and `MLOC2` updates before caching them in
 /// `marrow.Save` (dropping tampered blobs without touching existing caches), marks
 /// resident assets stale for lazy reload on the next HUD or lookup, and updates counters

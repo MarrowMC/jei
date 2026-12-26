@@ -490,8 +490,7 @@ test "jlp_t_cheat_jut2_cursor_inventory_hotbar_and_trash_cursor" {
     let ch_u: u64 = marrow.channel_hash(UTILITY_CHANNEL)
 
     provide { marrow.SimHost(sim) } {
-        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, 7u32, 2u8)
 
         // Enable cheat mode and MousePickup (cursor) give mode.
         jhk_inspect_set_keybind(16u64, marrow.KEY_M, 0u8)
@@ -614,8 +613,7 @@ test "jlp_t_cheat_jut2_cursor_inventory_hotbar_and_trash_cursor" {
         assert hb5_sh.amount == 64i64
 
         // 4. Non-OP denial does not grant into slot 1.
-        let auth_no: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: false, cheat_enabled: true })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_no)
+        marrow.sim_set_player_perm_level(sim, 7u32, 0u8)
         let bad_req: [u8; 32] = encode_cheat_give_packet(CheatGiveRequest.to_hotbar(dec_hb3.key, 5i64, 1u8))
         let rej0: u32 = jei_load_live_snapshot().utility_rejected
         marrow.sim_push_packet(sim, ch_u, 7u32, bad_req)
@@ -624,7 +622,7 @@ test "jlp_t_cheat_jut2_cursor_inventory_hotbar_and_trash_cursor" {
         assert marrow.stack_handle_is_empty(marrow.WorldRead.player_slot_get(7u32, 1u16))
 
         // 5. Inventory mode merges into the first matching diamond stack (slot 2: 1 -> 2).
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, 7u32, 2u8)
         jhk_inspect_set_give_mode(.Inventory, false)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
             s.sent.clear()
@@ -677,8 +675,7 @@ test "jlp_t_stale_hover_never_writes_hotbar_when_hidden_or_unhovered" {
     let k_stone: u64 = content.CanonicalKey.item("minecraft", "stone").id_hash
 
     provide { marrow.SimHost(sim) } {
-        let auth_op: [u8; 4] = jei_encode_net_auth(JeiNetAuth { can_reach: true, sender_is_op: true, cheat_enabled: true })
-        assert marrow.Save.save_blob(JEI_SAVE_KEY_AUTH, auth_op)
+        marrow.sim_set_player_perm_level(sim, 7u32, 2u8)
         marrow.Save.cfg_set(JEI_CFG_ALWAYS_SHOW, "0")
         jhk_inspect_set_keybind(16u64, marrow.KEY_M, 0u8)
         jlp_t_tap_key(sim, marrow.KEY_M, 0u8)
