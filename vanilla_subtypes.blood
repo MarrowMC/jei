@@ -554,12 +554,18 @@ priv fn jvs_potion_display_name(container_idx: u64, potion_idx: u64) -> str {
 }
 
 priv fn jvs_enchant_book_display_name(label: str, level: u8, max_level: u8) -> str {
-    if max_level <= 1u8 {
-        return jvm_join3("Enchanted Book (", label, ")")
-    }
-    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(22u64 + label.len())
-    b.push_str("Enchanted Book (")
+    jvs_enchanted_display_name("Enchanted Book", label, level, max_level)
+}
+
+priv fn jvs_enchanted_display_name(item: str, label: str, level: u8, max_level: u8) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(item.len() + label.len() + 8u64)
+    b.push_str(item)
+    b.push_str(" (")
     b.push_str(label)
+    if max_level <= 1u8 {
+        b.push_byte(')')
+        return jvm_utf8(b)
+    }
     b.push_byte(' ')
     if level >= 1u8 && level <= 5u8 {
         b.push_str(JVS_ROMAN[(level - 1u8).to_u64()])
@@ -568,6 +574,66 @@ priv fn jvs_enchant_book_display_name(label: str, level: u8, max_level: u8) -> s
     }
     b.push_byte(')')
     jvm_utf8(b)
+}
+
+/// Returns the base item ID of the enchanted gear recipe key `key` (for example
+/// `minecraft:diamond_sword`), or `""` when `key` is not a valid enchanted gear entry.
+pub fn vanilla_enchanted_gear_id(cat: JeiCatalog, key: u64) -> str {
+    let .Some(packed) = cat.enchanted_gear.lookup(key) else { return "" }
+    let ei: u64 = (packed >> 8u32).to_u64()
+    if ei >= JEI_VANILLA_ENCHANTMENT_COUNT {
+        return ""
+    }
+    jvm_join2("minecraft:", JVM_ENCHANT_TARGETS[ei])
+}
+
+/// Returns the display name of the enchanted gear recipe key `key` (for example
+/// `Diamond Sword (Sharpness III)`), or `""` when `key` is not a valid enchanted gear entry.
+pub fn vanilla_enchanted_gear_label(cat: JeiCatalog, key: u64) -> str {
+    let .Some(packed) = cat.enchanted_gear.lookup(key) else { return "" }
+    let ei: u64 = (packed >> 8u32).to_u64()
+    let lvl: u8 = (packed & 0xFFu32).to_u8()
+    if ei >= JEI_VANILLA_ENCHANTMENT_COUNT || lvl == 0u8 {
+        return ""
+    }
+    let target: str = JVM_ENCHANT_TARGETS[ei]
+    let base_name: str = match JeiCatalog.find_by_key(cat, vanilla_item_key(target)) {
+        .Some(idx) => {
+            let iu: u64 = idx.to_u64()
+            if iu < cat.entries.len() && cat.entries[iu].name.len() > 0u64 {
+                cat.entries[iu].name.clone()
+            } else {
+                jh_format_path_title(target)
+            }
+        }
+        .None => jh_format_path_title(target),
+    }
+    jvs_enchanted_display_name(
+        base_name,
+        JVS_ENCHANT_LABELS[ei],
+        lvl,
+        JVM_ENCHANT_NUMS[ei].max_level,
+    )
+}
+
+/// Returns `true` when `id` is a primary target item used by JEI's synthetic anvil and grindstone recipes.
+@budget(max_heap_allocs: 0)
+priv fn jvs_is_enchant_target(id: str) -> bool {
+    let i: u64 = 0u64
+    while i < JEI_VANILLA_ENCHANTMENT_COUNT {
+        if jvs_is_minecraft_path(id, JVM_ENCHANT_TARGETS[i]) {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jvs_is_minecraft_path(id: str, path: str) -> bool {
+    let b: [u8] = id
+    let ns: [u8] = "minecraft:"
+    b.len() > ns.len() && std.bytes.eq(b[0u64..ns.len()], ns) && std.bytes.eq(b[ns.len()..b.len()], path)
 }
 
 // ---------------------------------------------------------------------------
@@ -726,6 +792,11 @@ pub fn jei_synthesize_vanilla_subtypes(
                         max_stack: cstack
                     },
                 )
+                JeiCatalog.link_variant(
+                    mut cat,
+                    vanilla_potion_key(JVS_POTION_ITEM_PATHS[ci], JEI_VANILLA_POTIONS[pi]),
+                    IngredientUid.item(chash, meta_id),
+                )
                 added += 1u32
             }
             pi += 1u64
@@ -743,6 +814,10 @@ pub fn jei_synthesize_vanilla_subtypes(
         let full_ench: str = jvm_join2("minecraft:", eid)
         let lvl: u8 = 1u8
         while lvl <= max_lvl {
+            cat.enchanted_gear.insert(
+                vanilla_enchanted_item_key(JVM_ENCHANT_TARGETS[ei], eid, lvl),
+                (ei.to_u32() << 8u32) | lvl.to_u32(),
+            )
             let items: [component.EnchantmentEntry; 1] = [
                 component.EnchantmentEntry {
                     id: .Named(full_ench.clone())
@@ -765,6 +840,11 @@ pub fn jei_synthesize_vanilla_subtypes(
                             creative_tab: JVS_TAB_INGREDIENTS
                             max_stack: 1u8
                         },
+                    )
+                    JeiCatalog.link_variant(
+                        mut cat,
+                        vanilla_enchanted_book_key(eid, lvl),
+                        IngredientUid.item(book_hash, meta_id),
                     )
                     added += 1u32
                 }

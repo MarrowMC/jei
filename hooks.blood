@@ -400,6 +400,8 @@ priv fn jhk_is_surface_interactive(
 }
 
 priv fn jhk_clear_hover_on_box(mut box_val: JhkLiveBox) -> bool {
+    box_val.hover_variant_key = 0u64
+    box_val.hover_variant_of = 0u64
     if box_val.state.state.hovered_key == 0u64
         && box_val.snap.hovered_key == 0u64
         && !box_val.config_btn_hovered
@@ -998,6 +1000,10 @@ priv struct JhkLiveBox {
     /// Kept separate from `state.state.hovered_key` so only recipe lookups, bookmarks, and the
     /// recipe tree act on it, never cheat, hide, or transfer keys.
     pub vanilla_hover_key: u64
+    /// Synthetic recipe key of the potion or enchanted book variant hovered in JEI's overlay list (`0` when none).
+    pub hover_variant_key: u64
+    /// Base `state.state.hovered_key` that `hover_variant_key` belongs to (`0` when none).
+    pub hover_variant_of: u64
     /// `true` once the current physical key press for slot 17 (`JHK_KB_CHEAT_CONFIG_BTN`) toggled cheat mode.
     pub cheat_cfg_key_consumed: bool
     /// Physical key code tracked by `cheat_cfg_key_consumed` (`0` when unbound or idle).
@@ -1221,6 +1227,8 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         esc_tap_latched_tick: 0u64
         config_btn_hovered: false
         vanilla_hover_key: 0u64
+        hover_variant_key: 0u64
+        hover_variant_of: 0u64
         cheat_cfg_key_consumed: false
         cheat_cfg_key_code: 0u32
         last_hud_vw: 0.0f32
@@ -1803,11 +1811,12 @@ priv fn jhk_potion_container_path(item_hash: u64) -> str {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn jhk_hash_minecraft_subtype(container: str, pot: str) -> u64 {
+priv fn jhk_hash_minecraft_subtype(container: str, pot: str, level: u8) -> u64 {
     let prefix: [u8] = "minecraft:"
     let cb: [u8] = container
     let pb: [u8] = pot
-    if prefix.len() + cb.len() + 1u64 + pb.len() > 64u64 {
+    let extra: u64 = if level > 0u8 { 3u64 } else { 1u64 }
+    if prefix.len() + cb.len() + extra + pb.len() > 64u64 || level > 9u8 {
         return 0u64
     }
     let buf: [u8; 64] = [0u8; 64]
@@ -1832,6 +1841,11 @@ priv fn jhk_hash_minecraft_subtype(container: str, pot: str) -> u64 {
         pos += 1u64
         i += 1u64
     }
+    if level > 0u8 {
+        buf[pos] = '/'
+        buf[pos + 1u64] = '0' + level
+        pos += 2u64
+    }
     prim.id_hash_full(buf[0u64..pos])
 }
 
@@ -1851,12 +1865,30 @@ priv fn jhk_potion_subtype_key(item_hash: u64, potion_hash: u64) -> u64 {
     while pi < JEI_VANILLA_POTION_COUNT {
         let pot: str = JEI_VANILLA_POTIONS[pi]
         if vanilla_item_key(pot) == potion_hash {
-            let h: u64 = jhk_hash_minecraft_subtype(container, pot)
+            let h: u64 = jhk_hash_minecraft_subtype(container, pot, 0u8)
             return if h != 0u64 { h } else { item_hash }
         }
         pi += 1u64
     }
     item_hash
+}
+
+/// Maps a vanilla enchantment `(enchant_hash, level)` to JEI's synthetic enchanted book recipe key
+/// (`minecraft:enchanted_book/<enchantment>/<level>`) with zero heap allocations, or `0` when
+/// unknown or outside `1..=max_level`.
+@budget(max_heap_allocs: 0)
+priv fn jhk_enchanted_book_key(enchant_hash: u64, level: u32) -> u64 {
+    let ei: u64 = 0u64
+    while ei < JEI_VANILLA_ENCHANTMENT_COUNT {
+        if vanilla_item_key(JVM_ENCHANT_IDS[ei]) == enchant_hash {
+            if level == 0u32 || level > JVM_ENCHANT_NUMS[ei].max_level.to_u32() {
+                return 0u64
+            }
+            return jhk_hash_minecraft_subtype("enchanted_book", JVM_ENCHANT_IDS[ei], level.to_u8())
+        }
+        ei += 1u64
+    }
+    0u64
 }
 
 /// Reads the canonical key of the item whose vanilla tooltip is active on an open Minecraft
@@ -1880,6 +1912,21 @@ priv fn jhk_read_vanilla_hover_key() -> u64 needs { marrow.Ui } {
             return jhk_potion_subtype_key(tip.item_hash, det.potion_hash)
         }
     }
+    if tip.slot >= 0i32 && tip.item_hash == vanilla_item_key("enchanted_book") {
+        // Keep the buffer at 16 entries so `BmodUiLayer.menu_item_enchantments` stays on its
+        // 196-byte stack response path with zero heap allocations. Multi-enchantment books use
+        // the first enchantment and level JEI has recipes for.
+        let ench: [marrow.ItemEnchantment; 16] = [marrow.item_enchantment_empty(); 16]
+        let n: u64 = marrow.Ui.menu_item_enchantments(tip.slot.to_u32(), mut ench).to_u64()
+        let i: u64 = 0u64
+        while i < n && i < 16u64 {
+            let k: u64 = jhk_enchanted_book_key(ench[i].hash, ench[i].level)
+            if k != 0u64 {
+                return k
+            }
+            i += 1u64
+        }
+    }
     tip.item_hash
 }
 
@@ -1887,8 +1934,13 @@ priv fn jhk_read_vanilla_hover_key() -> u64 needs { marrow.Ui } {
 /// first, else `vanilla_hover_key` when a host screen is open and no JEI window covers it.
 @budget(max_heap_allocs: 0)
 priv fn jhk_lookup_key(box_val: JhkLiveBox, host_screen_open: bool) -> u64 {
-    if box_val.state.state.hovered_key != 0u64 {
-        return box_val.state.state.hovered_key
+    let hovered: u64 = box_val.state.state.hovered_key
+    if hovered != 0u64 {
+        return if box_val.hover_variant_of == hovered && box_val.hover_variant_key != 0u64 {
+            box_val.hover_variant_key
+        } else {
+            hovered
+        }
     }
     if !host_screen_open
         || box_val.config_screen.open
@@ -2687,6 +2739,8 @@ priv fn jhk_inspect_set_hovered_key(key: u64) needs { marrow.Save } {
         let box_val: JhkLiveBox = move slot
         box_val.state.state.hovered_key = key
         box_val.snap.hovered_key = key
+        box_val.hover_variant_key = 0u64
+        box_val.hover_variant_of = 0u64
         jhk_release_live_box(handle, persisted, move box_val)
     }
 }
@@ -3142,7 +3196,7 @@ priv fn jhk_find_catalog_entry(cat: JeiCatalog, key: u64) -> Option<u32> {
     if key == 0u64 {
         return .None
     }
-    if JeiCatalog.find_by_key(cat, key) is .Some(i) {
+    if JeiCatalog.find_by_recipe_key(cat, key) is .Some(i) {
         return .Some(i)
     }
     if JeiCatalog.find_by_uid(cat, IngredientUid.fluid(key, component.META_ID_EMPTY)) is .Some(i) {
@@ -3163,7 +3217,7 @@ priv fn jhk_catalog_id_for_key(st: JeiRuntimeState, key: u64) -> str {
                 ""
             }
         }
-        .None => ""
+        .None => vanilla_enchanted_gear_id(st.catalog, key)
     }
 }
 
@@ -4218,15 +4272,21 @@ priv fn jhk_queue_bookmark_recipe_transfer(mut box_val: JhkLiveBox, hovered: u64
 
 priv fn jhk_queue_cheat_give(
     mut box_val: JhkLiveBox,
-    key: u64,
+    item_key: u64,
     meta_hash: u64,
     count: i64,
     hotbar_slot: Option<u8>,
 ) -> bool {
-    if key == 0u64 || count <= 0i64 {
+    if item_key == 0u64 || count <= 0i64 {
         return false
     }
-    let cat_entry: Option<u32> = jhk_find_catalog_entry(box_val.state.catalog, key)
+    let cat_entry: Option<u32> = jhk_find_catalog_entry(box_val.state.catalog, item_key)
+    // Unwrap synthetic potion and enchanted book recipe keys into base item hash plus `meta_id`.
+    let variant_uid: Option<IngredientUid> = box_val.state.catalog.variant_uids.lookup(item_key)
+    let key: u64 = match variant_uid {
+        .Some(uid) => uid.id_hash,
+        .None => item_key,
+    }
     let raw_kind: u8 = match cat_entry {
         .Some(ci) => {
             let iu: u64 = ci.to_u64()
@@ -4263,6 +4323,11 @@ priv fn jhk_queue_cheat_give(
             return false
         }
         narrowed
+    } else if variant_uid is .Some(uid) {
+        if uid.meta_id == UTILITY_META_ID_INVALID {
+            return false
+        }
+        uid.meta_id
     } else if cat_entry is .Some(ci) {
         let iu: u64 = ci.to_u64()
         let cm: u32 = if iu < box_val.state.catalog.uids.len() { box_val.state.catalog.uids[iu].meta_id } else { 0u32 }
@@ -4673,11 +4738,11 @@ priv fn jhk_dispatch_cfg_keybinds(
                         }
                     } else if i == JHK_KB_CHEAT_ONE {
                         if gui_active && jh_cheat_enabled(box_val.state) && hovered != 0u64 {
-                            let _: bool = jhk_queue_cheat_give(mut box_val, hovered, 0u64, 1i64, .None)
+                            let _: bool = jhk_queue_cheat_give(mut box_val, lookup, 0u64, 1i64, .None)
                         }
                     } else if i == JHK_KB_CHEAT_STACK {
                         if gui_active && jh_cheat_enabled(box_val.state) && hovered != 0u64 {
-                            let _: bool = jhk_queue_cheat_give(mut box_val, hovered, 0u64, JHK_MAX_STACK_SIZE, .None)
+                            let _: bool = jhk_queue_cheat_give(mut box_val, lookup, 0u64, JHK_MAX_STACK_SIZE, .None)
                         }
                     } else if i == JHK_KB_TOGGLE_EDIT {
                         let _: bool = toggle_edit_mode(mut box_val.state)
@@ -5047,6 +5112,8 @@ priv fn jhk_close_modals_on_screen_change(
         if closed || switched_id || switched_vkind || switched_excl {
             box_val.vanilla_transfer = .None
             box_val.vanilla_hover_key = 0u64
+            box_val.hover_variant_key = 0u64
+            box_val.hover_variant_of = 0u64
             if box_val.state.recipe_modal.visible
                 || box_val.state.dag_modal.visible
                 || box_val.state.active_category_hash != 0u64
@@ -5531,6 +5598,8 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } 
             box_val.esc_tap_latched_tick = 0u64
             box_val.config_btn_hovered = false
             box_val.vanilla_hover_key = 0u64
+            box_val.hover_variant_key = 0u64
+            box_val.hover_variant_of = 0u64
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
             jhk_clear_hud_rects(mut box_val)
@@ -6688,10 +6757,10 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                     let _: bool = jei_handle_key(mut box_val.state, marrow.KEY_A, mods, true, scr_open, visible_lookup)
                 }
             }
-            if hovered == 0u64 {
+            if hovered == 0u64 || box_val.state.state.hovered_key == lookup {
                 // `jei_handle_key` stores its key argument into `state.hovered_key` on match;
-                // restore `0` so vanilla-slot lookups never leak into cheat, hide, or transfer keys.
-                box_val.state.state.hovered_key = 0u64
+                // restore the prior base key so vanilla-slot or variant lookups never leak.
+                box_val.state.state.hovered_key = hovered
             }
             let h_bs: bool = if !box_val.config_screen.open
                 && !host_typing
@@ -6778,7 +6847,8 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 let si: u8 = 0u8
                 while si < 9u8 {
                     if ((hb_rising >> si.to_u16()) & 1u16) != 0u16 {
-                        let _: bool = jhk_queue_cheat_give(mut box_val, hb_hovered, 0u64, amt, .Some(si))
+                        let give_key: u64 = jhk_lookup_key(box_val, host_screen_open)
+                        let _: bool = jhk_queue_cheat_give(mut box_val, give_key, 0u64, amt, .Some(si))
                         break
                     }
                     si += 1u8
@@ -7701,6 +7771,12 @@ priv fn jhk_move_u64_entry(mut keys: Vec<u64>, from_idx: u32, to_idx: u32) -> bo
     true
 }
 
+/// Returns the recipe key for `act`'s clicked item, resolving linked subtype variants.
+priv fn jhk_action_recipe_key(st: JeiRuntimeState, act: JeiGuiSdkAction) -> u64 {
+    let meta: u32 = if act.meta_hash <= 0xFFFF_FFFFu64 { act.meta_hash.to_u32() } else { 0u32 }
+    JeiCatalog.recipe_key(st.catalog, act.target_key, meta)
+}
+
 priv fn jhk_apply_sdk_action(
     mut box_val: JhkLiveBox,
     act: JeiGuiSdkAction,
@@ -7713,19 +7789,21 @@ priv fn jhk_apply_sdk_action(
     match act.kind {
         .None => {}
         .ShowRecipes => {
-            if jei_open_recipes_for(mut box_val.state, act.target_key) {
+            let key: u64 = jhk_action_recipe_key(box_val.state, act)
+            if jei_open_recipes_for(mut box_val.state, key) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_transfer_missing_mask = 0u64
-                jhk_record_lookup_history(mut box_val, act.target_key)
+                jhk_record_lookup_history(mut box_val, key)
                 changed = true
                 profile_changed = true
             }
         }
         .ShowUses => {
-            if jei_open_uses_for(mut box_val.state, act.target_key) {
+            let key: u64 = jhk_action_recipe_key(box_val.state, act)
+            if jei_open_uses_for(mut box_val.state, key) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_transfer_missing_mask = 0u64
-                jhk_record_lookup_history(mut box_val, act.target_key)
+                jhk_record_lookup_history(mut box_val, key)
                 changed = true
                 profile_changed = true
             }
@@ -7748,7 +7826,7 @@ priv fn jhk_apply_sdk_action(
             }
         }
         .ToggleBookmark => {
-            if jhk_toggle_bookmark_with_cfg(mut box_val, act.target_key) {
+            if jhk_toggle_bookmark_with_cfg(mut box_val, jhk_action_recipe_key(box_val.state, act)) {
                 changed = true
                 profile_changed = true
             }
@@ -8062,7 +8140,7 @@ priv fn jhk_apply_sdk_action(
             }
         }
         .OpenRecipeTree => {
-            if jhk_open_dag_tree(mut box_val, act.recipe_id, act.target_key, 1i64) {
+            if jhk_open_dag_tree(mut box_val, act.recipe_id, jhk_action_recipe_key(box_val.state, act), 1i64) {
                 changed = true
             }
         }
@@ -8445,6 +8523,7 @@ priv fn jhk_render_hud_frame(
         changed = true
     }
 
+    let frame_hovered_meta: u32 = if act.hovered_key != 0u64 { act.hovered_meta } else { 0u32 }
     let frame_hovered: u64 = if act.hovered_key != 0u64 {
         act.hovered_key
     } else if marrow.Ui.hovered_ingredient() is .Some(hiv) {
@@ -8509,6 +8588,7 @@ priv fn jhk_render_hud_frame(
             }
             if dact.hovered_key != 0u64 {
                 frame_hovered = dact.hovered_key
+                frame_hovered_meta = 0u32
             }
         }
     }
@@ -8560,6 +8640,7 @@ priv fn jhk_render_hud_frame(
         }
         if hist_act.hovered_key != 0u64 {
             frame_hovered = hist_act.hovered_key
+            frame_hovered_meta = 0u32
         }
     }
 
@@ -8587,9 +8668,16 @@ priv fn jhk_render_hud_frame(
 
     box_val.last_config_rect = rec_cfg_rect
     let eff_hovered: u64 = if box_val.config_screen.open { 0u64 } else { frame_hovered }
+    let eff_hovered_meta: u32 = if box_val.config_screen.open { 0u32 } else { frame_hovered_meta }
     if box_val.state.state.hovered_key != eff_hovered {
         box_val.state.state.hovered_key = eff_hovered
         changed = true
+    }
+    box_val.hover_variant_of = eff_hovered
+    box_val.hover_variant_key = if eff_hovered != 0u64 {
+        JeiCatalog.recipe_key(box_val.state.catalog, eff_hovered, eff_hovered_meta)
+    } else {
+        0u64
     }
     let modal_now: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
     if host_screen_open
@@ -9359,6 +9447,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
             let box_val: JhkLiveBox = move slot
             box_val.vanilla_transfer = .None
             box_val.vanilla_hover_key = 0u64
+            box_val.hover_variant_key = 0u64
+            box_val.hover_variant_of = 0u64
             if !jei_hooks_world_load(mut box_val.state) {
                 let stale: bool = box_val.world_loaded || box_val.profile_dirty
                 if !stale {
@@ -9405,6 +9495,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
             box_val.esc_tap_latched_tick = 0u64
             box_val.config_btn_hovered = false
             box_val.vanilla_hover_key = 0u64
+            box_val.hover_variant_key = 0u64
+            box_val.hover_variant_of = 0u64
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
             jhk_clear_hud_rects(mut box_val)

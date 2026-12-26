@@ -4968,6 +4968,266 @@ test "jei_v2_vanilla_slot_respects_focused_text_boxes" {
     }
 }
 
+priv layer JvlBookVtableInvoker(): marrow.VtableInvoker {
+    fn call(_ctx: marrow.VtableCallCtx, _svc_id: u32, op: u32, _in_bytes: [u8], mut out_buf: [u8]) -> i32 {
+        if op == marrow.OP_UI_MENU_SCREEN_INFO {
+            if out_buf.len() < 1u64 { return -1i32 }
+            out_buf[0u64] = 0u8
+            return 1i32
+        }
+        if op == marrow.OP_UI_HOVERED_TOOLTIP {
+            if out_buf.len() < 49u64 { return -1i32 }
+            let tip: marrow.HoveredTooltip = marrow.hovered_tooltip_empty()
+            tip.seq = 7u64
+            tip.item_hash = vanilla_item_key("enchanted_book")
+            tip.ns_hash = content.id_hash_full("minecraft")
+            tip.count = 1u32
+            tip.slot = 0i32
+            out_buf[0u64] = 1u8
+            if !marrow.encode_hovered_tooltip(mut out_buf[1u64..49u64], tip) {
+                return -1i32
+            }
+            return 49i32
+        }
+        if op == marrow.OP_UI_MENU_ITEM_ENCHANTMENTS {
+            // Return 2 enchantments: unknown modded first, then Lunge II.
+            if out_buf.len() < 28u64 { return -1i32 }
+            out_buf[0u64] = 2u8
+            out_buf[1u64] = 0u8
+            out_buf[2u64] = 0u8
+            out_buf[3u64] = 0u8
+            let e0: marrow.ItemEnchantment = marrow.ItemEnchantment { hash: 5u64, level: 1u32 }
+            let e1: marrow.ItemEnchantment = marrow.ItemEnchantment {
+                hash: content.id_hash_full("minecraft:lunge"),
+                level: 2u32,
+            }
+            if !marrow.encode_item_enchantment(mut out_buf[4u64..16u64], e0)
+                || !marrow.encode_item_enchantment(mut out_buf[16u64..28u64], e1)
+            {
+                return -1i32
+            }
+            return 28i32
+        }
+        -1i32
+    }
+}
+
+test "jei_v2_enchanted_books_use_their_own_recipe_key_zero_alloc" {
+    // Every one of the 43 vanilla 26.4.1 enchantments (including Lunge and both curses) and valid levels.
+    let ei: u64 = 0u64
+    while ei < JEI_VANILLA_ENCHANTMENT_COUNT {
+        let eid: str = JVM_ENCHANT_IDS[ei]
+        let eh: u64 = content.id_hash_full("minecraft:${eid}")
+        let max: u32 = JVM_ENCHANT_NUMS[ei].max_level.to_u32()
+        let lv: u32 = 1u32
+        while lv <= max {
+            assert jhk_enchanted_book_key(eh, lv) == vanilla_enchanted_book_key(eid, lv.to_u8())
+            lv += 1u32
+        }
+        assert jhk_enchanted_book_key(eh, 0u32) == 0u64
+        assert jhk_enchanted_book_key(eh, max + 1u32) == 0u64
+        assert jhk_enchanted_book_key(eh, 0xFFFF_FFFFu32) == 0u64
+        ei += 1u64
+    }
+    assert jhk_enchanted_book_key(content.id_hash_full("othermod:sharpness"), 1u32) == 0u64
+
+    // Real `BmodUiLayer` path stays zero-alloc (16-entry stack buffer) and picks Lunge II.
+    let vctx: marrow.VtableCallCtx = marrow.VtableCallCtx {
+        vtable_addr: 1u64
+        host_ctx: 1u64
+        mod_slot: 0u32
+        granted_caps: JHK_SVC_BIT_UI
+    }
+    provide { JvlBookVtableInvoker() } {
+        provide { marrow.Ui = marrow.BmodUiLayer(vctx) } {
+            assert jhk_read_vanilla_hover_key() == vanilla_enchanted_book_key("lunge", 2u8)
+        }
+    }
+
+    // `SimHost` vanilla slot: unknown/out-of-range skipped, first known enchantment chosen,
+    // and R/U open anvil/grindstone recipes without leaking into `state.hovered_key`.
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let k_book: u64 = vanilla_item_key("enchanted_book")
+        let stacks: [marrow.StackHandle; 1] = [marrow.StackHandle {
+            key: resource.key_from_bits(k_book), amount: 1i64, aux_val: 0u64,
+        }]
+        let no_data: [i32; 0] = []
+        marrow.sim_set_menu(sim, content.id_hash_full("minecraft:generic_9x3"), 4i32, 1i32, 0u32, stacks, marrow.stack_handle_empty(), no_data)
+        let n: u32 = 0u32
+        while n <= 3u32 {
+            let ench: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+            if n >= 1u32 { ench.push(marrow.ItemEnchantment { hash: 5u64, level: 1u32 }) }
+            if n >= 2u32 { ench.push(marrow.ItemEnchantment { hash: content.id_hash_full("minecraft:mending"), level: 1u32 }) }
+            if n >= 3u32 { ench.push(marrow.ItemEnchantment { hash: content.id_hash_full("minecraft:sharpness"), level: 3u32 }) }
+            let det: marrow.SimItemDetails = marrow.SimItemDetails {
+                details: marrow.ItemDetails {
+                    max_stack: 1u32, damage: 0u32, max_damage: 0u32,
+                    potion_hash: 0u64, enchant_count: n, lore_lines: 0u32,
+                    book_pages: 0u32, flags: 0u32,
+                }
+                enchantments: move ench
+                display_name: ""
+                custom_name: ""
+                book_title: ""
+                book_author: ""
+                lore: Vec.new<str>()
+                pages: Vec.new<str>()
+                custom_data: ""
+            }
+            marrow.sim_set_menu_item_details(sim, 0u32, move det)
+            jvl_t_hover_vanilla_slot(sim, 1u64 + n.to_u64(), k_book, 0i32)
+            assert jhk_read_vanilla_hover_key() == (if n >= 2u32 { vanilla_enchanted_book_key("mending", 1u8) } else { k_book })
+            n += 1u32
+        }
+
+        // End-to-end R and U on Lunge II in a vanilla slot, plus overlay variant hover isolation.
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, jvl_t_small_vcat_hex())
+        on_init()
+        jvl_t_enter_world(sim)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 320.0f32
+            s.pointer_y = 180.0f32
+        })
+        let l_ench: Vec<marrow.ItemEnchantment> = Vec.new<marrow.ItemEnchantment>()
+        l_ench.push(marrow.ItemEnchantment { hash: content.id_hash_full("minecraft:lunge"), level: 2u32 })
+        marrow.sim_set_menu_item_details(sim, 0u32, marrow.SimItemDetails {
+            details: marrow.ItemDetails {
+                max_stack: 1u32, damage: 0u32, max_damage: 0u32,
+                potion_hash: 0u64, enchant_count: 1u32, lore_lines: 0u32,
+                book_pages: 0u32, flags: 0u32,
+            }
+            enchantments: move l_ench
+            display_name: ""
+            custom_name: ""
+            book_title: ""
+            book_author: ""
+            lore: Vec.new<str>()
+            pages: Vec.new<str>()
+            custom_data: ""
+        })
+        jvl_t_hover_vanilla_slot(sim, 10u64, k_book, 0i32)
+        on_hud_2d()
+        for key in [marrow.KEY_R, marrow.KEY_U] {
+            assert jvl_t_press_key(sim, key)
+            assert jhk_inspect_hw_counts().modal_open
+            assert jei_load_live_snapshot().hovered_key == 0u64
+            let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+        }
+
+        // Overlay variant hover restores `state.hovered_key` to the base item after R, and clears on reset.
+        let k_sharp3: u64 = vanilla_enchanted_book_key("sharpness", 3u8)
+        match jhk_try_claim_existing() {
+            .Ready { handle, persisted, slot } => {
+                let b: JhkLiveBox = move slot
+                b.state.state.hovered_key = k_book
+                b.hover_variant_of = k_book
+                b.hover_variant_key = k_sharp3
+                jhk_release_live_box(handle, persisted, move b)
+            }
+            _ => { assert false }
+        }
+        assert jvl_t_press_key(sim, marrow.KEY_R)
+        assert jhk_inspect_hw_counts().modal_open
+        assert jei_load_live_snapshot().hovered_key == k_book
+        jhk_inspect_set_hovered_key(k_book)
+        match jhk_try_claim_existing() {
+            .Ready { handle, persisted, slot } => {
+                let b: JhkLiveBox = move slot
+                assert b.hover_variant_of == 0u64 && b.hover_variant_key == 0u64
+                assert jhk_lookup_key(b, true) == k_book
+                jhk_release_live_box(handle, persisted, move b)
+            }
+            _ => { assert false }
+        }
+        on_shutdown()
+    }
+}
+
+test "jei_v2_variant_links_survive_dedup_sort_and_guard_gear_bounds" {
+    let cat: JeiCatalog = JeiCatalog.new()
+    let intern: component.ComponentInternTable = component.ComponentInternTable.new()
+    let empty_tags: [str; 0] = []
+    let k_sword: u64 = vanilla_item_key("diamond_sword")
+    // Insert a duplicate `diamond_sword` so `deduplicate_by_uid` takes its compacting branch.
+    let _: u32 = JeiCatalog.add_uid(mut cat, IngredientUid.item(k_sword, component.META_ID_EMPTY), "Diamond Sword", "minecraft", "", empty_tags)
+    let _: u32 = JeiCatalog.add_uid(mut cat, IngredientUid.item(k_sword, component.META_ID_EMPTY), "Diamond Sword", "minecraft", "", empty_tags)
+    // Also insert a plain fallback entry for `potion/swiftness` (as non-VCAT fallback does).
+    let swift: u64 = vanilla_potion_key("potion", "swiftness")
+    let _: u32 = JeiCatalog.add(mut cat, swift, "Potion/Swiftness", "minecraft", "", empty_tags)
+    let _: u32 = jei_synthesize_vanilla_subtypes(mut cat, mut intern)
+    // Zero-key links are ignored.
+    JeiCatalog.link_variant(mut cat, 0u64, IngredientUid.item(k_sword, 1u32))
+    let before_n: u32 = JeiCatalog.len(cat)
+    let _: Vec<u32> = JeiCatalog.deduplicate_by_uid(mut cat)
+    assert JeiCatalog.len(cat) == before_n - 1u32
+
+    // Reverse the order, matching catalog sorting.
+    let order: Vec<u32> = Vec.new<u32>()
+    let oi: u32 = cat.entries.len().to_u32()
+    while oi > 0u32 {
+        oi -= 1u32
+        order.push(oi)
+    }
+    jcat_reorder_catalog(mut cat, order.view_of())
+    JeiCatalog.build(mut cat)
+
+    let sharp: u64 = vanilla_enchanted_book_key("sharpness", 3u8)
+    let .Some(si) = JeiCatalog.find_by_recipe_key(cat, sharp) else { assert false; return }
+    let su: IngredientUid = cat.uids[si.to_u64()]
+    assert su.id_hash == vanilla_item_key("enchanted_book") && su.meta_id != component.META_ID_EMPTY
+    assert JeiCatalog.recipe_key(cat, su.id_hash, su.meta_id) == sharp
+    assert JeiCatalog.recipe_key(cat, su.id_hash, component.META_ID_EMPTY) == su.id_hash
+    assert jh_item_label(cat, sharp) == "Enchanted Book (Sharpness III)"
+    assert jh_item_label(cat, vanilla_enchanted_book_key("mending", 1u8)) == "Enchanted Book (Mending)"
+    assert jh_item_label(cat, vanilla_enchanted_book_key("lunge", 2u8)) == "Enchanted Book (Lunge II)"
+
+    // Linked potion variant wins over the plain fallback entry so `meta_id` is preserved.
+    let .Some(pi) = JeiCatalog.find_by_recipe_key(cat, swift) else { assert false; return }
+    let pu: IngredientUid = cat.uids[pi.to_u64()]
+    assert pu.id_hash == vanilla_item_key("potion") && pu.meta_id != component.META_ID_EMPTY
+    assert JeiCatalog.recipe_key(cat, pu.id_hash, pu.meta_id) == swift
+
+    // Enchanted gear label uses catalog name when present, and title-cases the path when absent.
+    let sword: u64 = vanilla_enchanted_item_key("diamond_sword", "sharpness", 3u8)
+    assert vanilla_enchanted_gear_id(cat, sword) == "minecraft:diamond_sword"
+    assert jh_item_label(cat, sword) == "Diamond Sword (Sharpness III)"
+    let spear: u64 = vanilla_enchanted_item_key("diamond_spear", "lunge", 2u8)
+    assert vanilla_enchanted_gear_id(cat, spear) == "minecraft:diamond_spear"
+    assert jh_item_label(cat, spear) == "Diamond Spear (Lunge II)"
+
+    // Out-of-range packed index, level 0, and self-referential base key fail closed without trapping.
+    cat.enchanted_gear.insert(99u64, 999u32 << 8u32)
+    cat.enchanted_gear.insert(100u64, 0u32)
+    cat.enchanted_gear.insert(vanilla_item_key("diamond_spear"), (42u32 << 8u32) | 1u32)
+    assert vanilla_enchanted_gear_id(cat, 99u64) == ""
+    assert vanilla_enchanted_gear_label(cat, 99u64) == ""
+    assert vanilla_enchanted_gear_label(cat, 100u64) == ""
+    assert vanilla_enchanted_gear_label(cat, vanilla_item_key("diamond_spear")) == "Diamond Spear (Lunge I)"
+
+    let iv: marrow.ItemView = jsdk_make_item_view(sword, "minecraft:diamond_sword", 0u64, 1i64, false)
+    assert iv.key == k_sword && iv.glint
+    let biv: marrow.ItemView = jsdk_make_item_view(sharp, "minecraft:enchanted_book", 0u64, 1i64, false)
+    assert biv.key == sharp && biv.glint
+    assert vanilla_enchanted_gear_id(cat, sharp) == "" && jh_item_label(cat, 5u64) == ""
+
+    // Cheat mode sends the base item hash and `meta_id` for both book and potion variants.
+    let b: JhkLiveBox = jhk_fresh_box(1u64)
+    b.state.catalog = move cat
+    assert jhk_queue_cheat_give(mut b, sharp, 0u64, 1i64, .None)
+    assert jhk_queue_cheat_give(mut b, swift, 0u64, 1i64, .None)
+    assert b.pending_give_ex.len() == 2u64
+    assert b.pending_give_ex[0u64].key == su.id_hash && b.pending_give_ex[0u64].meta_id == su.meta_id
+    assert b.pending_give_ex[1u64].key == pu.id_hash && b.pending_give_ex[1u64].meta_id == pu.meta_id
+}
+
 test "jei_v2_potion_subtype_key_matches_makers_and_is_zero_alloc" {
     let pi: u64 = 0u64
     while pi < JEI_VANILLA_POTION_COUNT {

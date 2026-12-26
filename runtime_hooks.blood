@@ -304,7 +304,7 @@ priv fn jh_item_label(cat: JeiCatalog, key: u64) -> str {
     if key == 0u64 {
         return ""
     }
-    match JeiCatalog.find_by_key(cat, key) {
+    match JeiCatalog.find_by_recipe_key(cat, key) {
         .Some(idx) => {
             let iu: u64 = idx.to_u64()
             if iu < cat.entries.len() && cat.entries[iu].name.len() > 0u64 {
@@ -313,7 +313,7 @@ priv fn jh_item_label(cat: JeiCatalog, key: u64) -> str {
                 ""
             }
         }
-        .None => "",
+        .None => vanilla_enchanted_gear_label(cat, key),
     }
 }
 

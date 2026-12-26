@@ -214,6 +214,8 @@ pub struct JeiGuiSdkAction {
     pub hovered_key: u64
     /// Optional 64-bit metadata or component subtype hash for `target_key`.
     pub meta_hash: u64
+    /// Component subtype ID for `hovered_key` (`0` when none).
+    pub hovered_meta: u32 = 0u32
     /// Target recipe identifier for transfer, recipe bookmark, or bookmark lookup actions.
     pub recipe_id: u32
     /// Primary index (target page, catalog index, tab index, or source bookmark index).
@@ -243,6 +245,7 @@ pub fn JeiGuiSdkAction.none() -> JeiGuiSdkAction {
         category_hash: 0u64,
         hovered_key: 0u64,
         meta_hash: 0u64,
+        hovered_meta: 0u32,
         recipe_id: 0u32,
         index: 0u32,
         aux_index: 0u32,
@@ -1107,7 +1110,18 @@ priv fn jsdk_make_item_view(key: u64, id: str, meta_hash: u64, count: i64, is_fl
     iv.id = id.clone()
     iv.nbt_hash = meta_hash
     iv.is_fluid = is_fluid
-    iv.glint = meta_hash != 0u64 && !is_fluid && std.bytes.eq(id, "minecraft:enchanted_book")
+    if !is_fluid && id.len() > 0u64 {
+        if std.bytes.eq(id, "minecraft:enchanted_book") {
+            iv.glint = meta_hash != 0u64 || eff_key != content.canonical_parse_hash(id)
+        } else if jvs_is_enchant_target(id) {
+            // Synthetic enchanted gear keys from anvil/grindstone recipes have no host subtype icon.
+            let base_key: u64 = content.canonical_parse_hash(id)
+            if eff_key != base_key {
+                iv.key = base_key
+                iv.glint = true
+            }
+        }
+    }
     if eff_key != 0u64 || id.len() > 0u64 {
         let clamped_c: i64 = if count <= 0i64 { 1i64 } else { count }
         iv.count_i64 = clamped_c
@@ -1904,6 +1918,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 }
                 if shov {
                     act.hovered_key = item.key
+                    act.hovered_meta = if mhash <= 0xFFFF_FFFFu64 { mhash.to_u32() } else { 0u32 }
                     if item.label.len() > 0u64 || item.mod_name.len() > 0u64 {
                         tt.active = true
                         tt.id = "jei.overlay.tooltip"
@@ -2425,7 +2440,7 @@ priv fn jsdk_render_bookmark_overlay_inner(
                     act.flags = act.flags | JEI_SDK_ACT_FLAG_DRAG_START
                     marrow.Ui.set_drag_payload(marrow.DragPayload {
                         kind: if e.is_fluid { marrow.DRAG_KIND_FLUID } else { marrow.DRAG_KIND_ITEM },
-                        key: e.key,
+                        key: if e.is_fluid || e.id.len() == 0u64 { e.key } else { content.canonical_parse_hash(e.id) },
                         meta_hash: e.meta_hash,
                         amount: e.count,
                     })
@@ -3832,6 +3847,7 @@ priv fn jsdk_render_hud_inner(
         best.flags = best.flags | JSDK_ACT_FLAG_CONFIG_HOVERED
     }
     best.hovered_key = hov
+    best.hovered_meta = if md_act.hovered_key == 0u64 && ov_act.hovered_key != 0u64 { ov_act.hovered_meta } else { 0u32 }
     best
 }
 
