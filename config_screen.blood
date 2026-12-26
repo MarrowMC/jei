@@ -313,6 +313,18 @@ pub fn GridBgStyle.to_u32(style: GridBgStyle) -> u32 {
     }
 }
 
+/// Highest `JeiConfig.max_rows`: the item list shows as many rows as fit.
+pub const JEI_CONFIG_MAX_ROWS_UNLIMITED: i32 = 32i32
+
+/// Lowest `JeiConfig.max_cols`: keeps room for the page counter between `<` and `>`.
+pub const JEI_CONFIG_MIN_COLS: i32 = 4i32
+
+/// Highest `JeiConfig.max_cols` offered on the config screen.
+pub const JEI_CONFIG_MAX_COLS: i32 = 20i32
+
+/// Default `JeiConfig.max_cols`: matches the default 220px item list panel width.
+pub const JEI_CONFIG_DEFAULT_MAX_COLS: i32 = 11i32
+
 /// Nine-point anchor alignment for the ingredient grid within its available margin.
 @derive(Copy, Eq)
 pub enum GridAlignment {
@@ -466,9 +478,9 @@ pub struct JeiConfig {
     pub nav_visibility: NavVisibility
     /// Background chrome style drawn behind the ingredient grid.
     pub bg_style: GridBgStyle
-    /// Maximum visible ingredient rows (`1..=32`).
+    /// Maximum visible ingredient rows (`1..=32`, where `32` means as many as fit).
     pub max_rows: i32
-    /// Maximum visible ingredient columns (`2..=20`).
+    /// Maximum visible ingredient columns (`4..=20`).
     pub max_cols: i32
     /// Nine-point anchor alignment of the ingredient grid.
     pub alignment: GridAlignment
@@ -684,8 +696,8 @@ pub fn JeiConfig.defaults() -> JeiConfig {
         nav_mode: .Pagination
         nav_visibility: .AutoHide
         bg_style: .None
-        max_rows: JEI_GRID_DEFAULT_MAX_ROWS
-        max_cols: JEI_GRID_DEFAULT_MAX_COLS
+        max_rows: JEI_CONFIG_MAX_ROWS_UNLIMITED
+        max_cols: JEI_CONFIG_DEFAULT_MAX_COLS
         alignment: .TopRight
         shrink_to_fit: false
         sort_stages: [
@@ -1268,13 +1280,13 @@ pub fn render_config_screen_sdk(
             }
             let y3: f32 = base_y + CONFIG_ROW_HEIGHT * 3.0f32
             if jcs_row_visible(y3, inner_r) {
-                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 3u32, "Max Rows", cfg.max_rows, 1i32, 32i32, 1i32, marrow.rect(inner_r.x, y3, rw, CONFIG_ROW_HEIGHT), mut act)
+                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 3u32, "Max Rows", cfg.max_rows, 1i32, JEI_CONFIG_MAX_ROWS_UNLIMITED, 1i32, marrow.rect(inner_r.x, y3, rw, CONFIG_ROW_HEIGHT), mut act)
                 cfg.max_rows = v
                 act = a
             }
             let y4: f32 = base_y + CONFIG_ROW_HEIGHT * 4.0f32
             if jcs_row_visible(y4, inner_r) {
-                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 4u32, "Max Columns", cfg.max_cols, 2i32, 20i32, 1i32, marrow.rect(inner_r.x, y4, rw, CONFIG_ROW_HEIGHT), mut act)
+                let (v, a): (i32, ConfigScreenAction) = jcs_row_int_stepper(th, tab_u, 4u32, "Max Columns", cfg.max_cols, JEI_CONFIG_MIN_COLS, JEI_CONFIG_MAX_COLS, 1i32, marrow.rect(inner_r.x, y4, rw, CONFIG_ROW_HEIGHT), mut act)
                 cfg.max_cols = v
                 act = a
             }

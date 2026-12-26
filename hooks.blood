@@ -147,14 +147,15 @@ priv const JHK_BUILTIN_SCREEN_MIN: u32 = 0xFF00u32
 priv const JHK_BG_STYLE_CFG_KEY: str = "jei.bg_style"
 
 /// Number of `JeiConfig` options stored as plain numbers through `jhk_config_option_*`.
-priv const JHK_CONFIG_OPTION_COUNT: u64 = 9u64
+priv const JHK_CONFIG_OPTION_COUNT: u64 = 11u64
 
 /// `marrow.Save` config keys of those options, in the order of `jhk_config_option_get`.
-priv const JHK_CONFIG_OPTION_KEYS: [str; 9] = [
+priv const JHK_CONFIG_OPTION_KEYS: [str; 11] = [
     "jei.recipe_gui_width", "jei.recipe_gui_height", "jei.max_recipe_gui_cols",
     "jei.recipe_sort_bookmarks", "jei.recipe_sort_craftable",
     "jei.lookup_history_rows", "jei.lookup_history_side",
     "jei.search_advanced_tooltips", "jei.utility_visible",
+    "jei.max_rows", "jei.max_cols",
 ]
 
 priv const JHK_VANILLA_INV_W: f32 = 176.0f32
@@ -1341,6 +1342,46 @@ priv fn jhk_sync_core_keybinds_from_config(mut st: JeiRuntimeState, cfg: JeiConf
     jhk_rebind_core_slot(mut st.state.keybinds, st.state.bind_history_back, cfg.keybind_codes[JHK_KB_RECIPE_BACK], cfg.keybind_mods[JHK_KB_RECIPE_BACK])
 }
 
+/// Panel width besides the slots (`11 * 18 + 22 = 220`, matching `DEFAULT_RIGHT_MAX_W`).
+/// With 14px of border and inner padding, `floor((cols * 18 + 8) / 18) == cols`.
+priv const JHK_OVERLAY_EXTRA_W: f32 = 22.0f32
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_clamp_overlay_cols(raw: i32) -> i32 {
+    if raw < JEI_CONFIG_MIN_COLS {
+        JEI_CONFIG_MIN_COLS
+    } else if raw > JEI_CONFIG_MAX_COLS {
+        JEI_CONFIG_MAX_COLS
+    } else {
+        raw
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_clamp_overlay_rows_cfg(raw: i32) -> i32 {
+    if raw < 1i32 || raw >= JEI_CONFIG_MAX_ROWS_UNLIMITED {
+        JEI_CONFIG_MAX_ROWS_UNLIMITED
+    } else {
+        raw
+    }
+}
+
+/// Width of the item list panel that fits `cfg.max_cols` slots (clamped to `4..=20`).
+@budget(max_heap_allocs: 0)
+priv fn jhk_overlay_width(cfg: JeiConfig) -> f32 {
+    jhk_clamp_overlay_cols(cfg.max_cols).to_f32() * kit_vanilla.SLOT_SIZE + JHK_OVERLAY_EXTRA_W
+}
+
+/// Converts `cfg.max_rows` into `JeiSdkOverlayView.max_rows` (`0` = no limit).
+@budget(max_heap_allocs: 0)
+priv fn jhk_overlay_max_rows(cfg: JeiConfig) -> u32 {
+    if cfg.max_rows < 1i32 || cfg.max_rows >= JEI_CONFIG_MAX_ROWS_UNLIMITED {
+        0u32
+    } else {
+        cfg.max_rows.to_u32()
+    }
+}
+
 priv fn jhk_config_option_get(cfg: JeiConfig, idx: u64) -> u32 {
     match idx {
         0u64 => cfg.recipe_gui_width.to_u32(),
@@ -1351,7 +1392,9 @@ priv fn jhk_config_option_get(cfg: JeiConfig, idx: u64) -> u32 {
         5u64 => cfg.lookup_history_rows.to_u32(),
         6u64 => if cfg.lookup_history_side == .Right { 1u32 } else { 0u32 },
         7u64 => if cfg.search_advanced_tooltips { 1u32 } else { 0u32 },
-        _ => if cfg.utility_visible { 1u32 } else { 0u32 },
+        8u64 => if cfg.utility_visible { 1u32 } else { 0u32 },
+        9u64 => jhk_clamp_overlay_rows_cfg(cfg.max_rows).to_u32(),
+        _ => jhk_clamp_overlay_cols(cfg.max_cols).to_u32(),
     }
 }
 
@@ -1362,6 +1405,8 @@ priv fn jhk_config_option_range(idx: u64) -> (u32, u32) {
         1u64 => (175u32, 700u32),
         2u64 => (1u32, 4u32),
         5u64 => (1u32, 4u32),
+        9u64 => (1u32, JEI_CONFIG_MAX_ROWS_UNLIMITED.to_u32()),
+        10u64 => (JEI_CONFIG_MIN_COLS.to_u32(), JEI_CONFIG_MAX_COLS.to_u32()),
         _ => (0u32, 1u32),
     }
 }
@@ -1382,7 +1427,9 @@ priv fn jhk_config_option_set(mut cfg: JeiConfig, idx: u64, v: u32) -> bool {
         5u64 => { cfg.lookup_history_rows = v.to_i32() }
         6u64 => { cfg.lookup_history_side = if on { .Right } else { .Left } }
         7u64 => { cfg.search_advanced_tooltips = on }
-        _ => { cfg.utility_visible = on }
+        8u64 => { cfg.utility_visible = on }
+        9u64 => { cfg.max_rows = v.to_i32() }
+        _ => { cfg.max_cols = v.to_i32() }
     }
     true
 }
@@ -1420,6 +1467,7 @@ priv fn jhk_load_config_cfg(mut box_val: JhkLiveBox) needs { marrow.Save } {
         oi += 1u64
     }
     set_utility_visible(mut box_val.state, box_val.config.utility_visible)
+    box_val.state.state.right_max_w = jhk_overlay_width(box_val.config)
     box_val.sort_bookmarks_first = box_val.config.recipe_sort_bookmarks
     box_val.sort_craftable_first = box_val.config.recipe_sort_craftable
     let gm: str = marrow.Save.cfg_get(JEI_CFG_GIVE_MODE, "")
@@ -4455,6 +4503,7 @@ priv fn jhk_apply_config_to_state(mut box_val: JhkLiveBox) -> bool needs { marro
     let prev_dark: bool = box_val.state.dark
     box_val.state.dark = box_val.config.dark_theme
     set_utility_visible(mut box_val.state, box_val.config.utility_visible)
+    box_val.state.state.right_max_w = jhk_overlay_width(box_val.config)
     box_val.sort_bookmarks_first = box_val.config.recipe_sort_bookmarks
     box_val.sort_craftable_first = box_val.config.recipe_sort_craftable
     box_val.lookup_history.enabled = box_val.config.lookup_history_enabled
@@ -5829,18 +5878,25 @@ priv fn jhk_point_in_jei_surface(
     }
     let max_w: f32 = jh_pos_or(box_val.state.state.right_max_w, JHK_PANEL_W)
     let margin: f32 = jh_nonneg_or(box_val.state.state.panel_margin, JHK_PANEL_MARGIN)
-    let ov_r: marrow.Rect = jsdk_rect_from_layout(layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), max_w, margin, excl))
-    if ov_r.w >= 50.0f32 && ov_r.h >= 54.0f32 && jhk_point_in_rect(ov_r, mx, my) {
-        return true
-    }
     let bm_vis: bool = box_val.state.bookmarks_visible && jh_has_any_bookmark(box_val.state)
     let bm_w: f32 = jh_pos_or(box_val.state.state.left_max_w, JHK_PANEL_W)
     if bm_vis {
         let bm_r: marrow.Rect = jsdk_rect_from_layout(layout.carve_left_panel(layout.rect(0.0f32, 0.0f32, vw, vh), bm_w, margin, excl))
-        if bm_r.w >= 50.0f32 && bm_r.h >= 54.0f32 && jhk_point_in_rect(bm_r, mx, my) {
-            return true
+        if bm_r.w >= 50.0f32 && bm_r.h >= 54.0f32 {
+            if jhk_point_in_rect(bm_r, mx, my) {
+                return true
+            }
+            let _: bool = layout.ExclusionSet.push(mut excl, layout.rect(bm_r.x, bm_r.y, bm_r.w, bm_r.h))
         }
-    } else if !show_hist {
+    }
+    let ov_r: marrow.Rect = jsdk_rect_from_layout(jsdk_limit_overlay_rows(
+        layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), max_w, margin, excl),
+        jhk_overlay_max_rows(box_val.config),
+    ))
+    if ov_r.w >= 50.0f32 && ov_r.h >= 54.0f32 && jhk_point_in_rect(ov_r, mx, my) {
+        return true
+    }
+    if !bm_vis && !show_hist {
         let btn_sz: f32 = JEI_OVERLAY_BUTTON_SIZE.to_f32()
         let h_gap: f32 = JEI_BOOKMARK_BUTTON_GAP.to_f32()
         let by_bot: f32 = jsdk_max_f32(margin, vh - margin - btn_sz)
@@ -6831,6 +6887,7 @@ priv fn jhk_collect_exclusions() -> layout.ExclusionSet needs { marrow.Ui } {
 
 priv fn jhk_build_sdk_overlay_view(
     st: JeiRuntimeState,
+    max_rows: u32,
     vw: f32,
     vh: f32,
     mut excl: layout.ExclusionSet,
@@ -6838,6 +6895,7 @@ priv fn jhk_build_sdk_overlay_view(
     let view: JeiSdkOverlayView = JeiSdkOverlayView.new()
     view.visible = st.state.visible
     view.max_width = jh_pos_or(st.state.right_max_w, JHK_PANEL_W)
+    view.max_rows = max_rows
     view.margin = jh_nonneg_or(st.state.panel_margin, JHK_PANEL_MARGIN)
     view.page = st.state.page
     view.search_query = st.state.query.clone()
@@ -6848,11 +6906,9 @@ priv fn jhk_build_sdk_overlay_view(
     view.cheat_mode = jh_cheat_enabled(st)
     view.wrap_pages = true
 
-    let carved: layout.Rect = layout.carve_right_panel(
-        layout.rect(0.0f32, 0.0f32, vw, vh),
-        view.max_width,
-        view.margin,
-        excl,
+    let carved: layout.Rect = jsdk_limit_overlay_rows(
+        layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), view.max_width, view.margin, excl),
+        view.max_rows,
     )
     let panel: marrow.Rect = jsdk_rect_from_layout(carved)
     let inset: f32 = JEI_GRID_BORDER_PADDING.to_f32()
@@ -8165,11 +8221,23 @@ priv fn jhk_render_hud_frame(
     if has_hotbar_excl {
         let _: bool = layout.ExclusionSet.push(mut ov_base_excl, layout.rect(hotbar_r.x, hotbar_r.y, hotbar_r.w, hotbar_r.h))
     }
-    let (ov_view, ov_pages): (JeiSdkOverlayView, u32) = jhk_build_sdk_overlay_view(box_val.state, vw, vh, mut excl)
+    if bm_visible && rec_bm_rect.w >= 50.0f32 && rec_bm_rect.h >= 54.0f32 {
+        let _: bool = layout.ExclusionSet.push(mut ov_base_excl, layout.rect(rec_bm_rect.x, rec_bm_rect.y, rec_bm_rect.w, rec_bm_rect.h))
+    }
+    let (ov_view, ov_pages): (JeiSdkOverlayView, u32) = jhk_build_sdk_overlay_view(
+        box_val.state,
+        jhk_overlay_max_rows(box_val.config),
+        vw,
+        vh,
+        mut excl,
+    )
     let rec_ov_rect: marrow.Rect = if ov_view.visible {
         let ov_mw: f32 = jsdk_pos_or(ov_view.max_width, 176.0f32)
         let ov_mg: f32 = jsdk_nonneg_or(ov_view.margin, 6.0f32)
-        let ov_r: marrow.Rect = jsdk_rect_from_layout(layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), ov_mw, ov_mg, ov_base_excl))
+        let ov_r: marrow.Rect = jsdk_rect_from_layout(jsdk_limit_overlay_rows(
+            layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), ov_mw, ov_mg, ov_base_excl),
+            ov_view.max_rows,
+        ))
         if ov_r.w >= 50.0f32 && ov_r.h >= 54.0f32 { ov_r } else { jhk_empty_rect() }
     } else {
         jhk_empty_rect()

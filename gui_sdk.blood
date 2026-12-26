@@ -347,6 +347,8 @@ pub struct JeiSdkOverlayView {
     pub debug_guis: bool
     /// When `true`, `<` and `>` wrap around between the first and last page.
     pub wrap_pages: bool
+    /// Maximum slot rows to show (`0` = as many as fit). Shortens the panel to match.
+    pub max_rows: u32 = 0u32
 }
 
 /// Returns a visible default `JeiSdkOverlayView` with `debug_guis = false`.
@@ -372,6 +374,7 @@ pub fn JeiSdkOverlayView.new() -> JeiSdkOverlayView {
         extra_exclusions: Vec.new<marrow.Rect>(),
         debug_guis: false,
         wrap_pages: true,
+        max_rows: 0u32,
     }
 }
 
@@ -857,6 +860,27 @@ priv fn jsdk_is_dark(th: kit_vanilla.VanillaTheme) -> bool {
 
 priv fn jsdk_to_mrect(r: JeiRectI) -> marrow.Rect {
     marrow.rect(r.x.to_f32(), r.y.to_f32(), r.w.to_f32(), r.h.to_f32())
+}
+
+/// Shortens the item list panel `r` to fit at most `max_rows` slot rows (`0` = no limit).
+/// Preserves non-finite or non-positive heights unchanged.
+@budget(max_heap_allocs: 0)
+priv fn jsdk_limit_overlay_rows(r: layout.Rect, max_rows: u32) -> layout.Rect {
+    if max_rows == 0u32 || !std.f32.is_finite(r.h) || !(r.h > 0.0f32) {
+        return r
+    }
+    let chrome_h: f32 = ((
+        JEI_GRID_BORDER_PADDING
+            + JEI_GRID_NAV_HEIGHT
+            + JEI_OVERLAY_INNER_PADDING
+            + JEI_GRID_INNER_PADDING
+    ) * 2i32).to_f32()
+    let cap_h: f32 = max_rows.to_f32() * kit_vanilla.SLOT_SIZE + chrome_h
+    if cap_h < r.h {
+        layout.rect(r.x, r.y, r.w, cap_h)
+    } else {
+        r
+    }
 }
 
 priv fn jsdk_rect_from_layout(r: layout.Rect) -> marrow.Rect {
@@ -1742,7 +1766,10 @@ priv fn jsdk_render_ingredient_overlay_inner(
     let max_w: f32 = jsdk_pos_or(view.max_width, 176.0f32)
     let margin: f32 = jsdk_nonneg_or(view.margin, 6.0f32)
     let excl: layout.ExclusionSet = jsdk_collect_exclusions(view.extra_exclusions.view_of())
-    let carved: layout.Rect = layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), max_w, margin, excl)
+    let carved: layout.Rect = jsdk_limit_overlay_rows(
+        layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), max_w, margin, excl),
+        view.max_rows,
+    )
     let panel: marrow.Rect = jsdk_rect_from_layout(carved)
     if panel.w < 50.0f32 || panel.h < 54.0f32 {
         return act
