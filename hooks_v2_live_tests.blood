@@ -4689,3 +4689,330 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
     }
 }
 
+priv fn jvl_t_hover_vanilla_slot(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    seq: u64,
+    item_hash: u64,
+    slot: i32,
+) {
+    let tip: marrow.HoveredTooltip = marrow.hovered_tooltip_empty()
+    tip.seq = seq
+    tip.item_hash = item_hash
+    tip.ns_hash = content.id_hash_full("minecraft")
+    tip.count = 1u32
+    tip.slot = slot
+    assert marrow.sim_set_hovered_tooltip(sim, tip)
+}
+
+priv fn jvl_t_press_key(
+    sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>,
+    code: u32,
+) -> bool needs {
+    marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marrow.MenuWrite,
+    marrow.Assets, marrow.Data, marrow.Net, marrow.WorldRead, marrow.Save,
+} {
+    marrow.sim_set_event_cancelled(sim, false)
+    marrow.sim_set_key(sim, code, true)
+    on_input()
+    let kept: bool = marrow.sim_event_cancelled(sim)
+    on_client_tick()
+    marrow.sim_set_key(sim, code, false)
+    on_input()
+    on_client_tick()
+    marrow.sim_set_event_cancelled(sim, false)
+    kept
+}
+
+priv fn jvl_t_dag_and_hover() -> (bool, u64, u64) needs { marrow.Save } {
+    match jhk_try_claim_existing() {
+        .Ready { handle, persisted, slot } => {
+            let b: JhkLiveBox = move slot
+            let out: (bool, u64, u64) = (b.state.dag_modal.visible, b.state.state.hovered_key, b.vanilla_hover_key)
+            jhk_release_live_box(handle, persisted, move b)
+            out
+        }
+        _ => (false, 0u64, 0u64)
+    }
+}
+
+test "jei_v2_vanilla_slot_r_u_a_t_and_hover_isolation" {
+    let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
+    let k_bedrock: u64 = content.CanonicalKey.item("minecraft", "bedrock").id_hash
+    let k_air: u64 = content.CanonicalKey.item("minecraft", "air").id_hash
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, jvl_t_small_vcat_hex())
+        marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, prim.encode_hex_bytes(jvl_t_vanilla_mrc2().view_of()))
+        on_init()
+        jvl_t_enter_world(sim)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 320.0f32
+            s.pointer_y = 180.0f32
+        })
+        jvl_t_hover_vanilla_slot(sim, 1u64, k_planks, -1i32)
+        on_hud_2d()
+        assert jei_load_live_snapshot().hovered_key == 0u64
+
+        // R and U open recipes/uses and NEVER leak `vanilla_hover_key` into `state.hovered_key`.
+        for key in [marrow.KEY_R, marrow.KEY_U] {
+            assert jvl_t_press_key(sim, key)
+            assert jhk_inspect_hw_counts().modal_open
+            let (_, hk_after, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+            assert hk_after == 0u64
+            assert jei_load_live_snapshot().hovered_key == 0u64
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            let (_, _, vhk_modal): (bool, u64, u64) = jvl_t_dag_and_hover()
+            assert vhk_modal == 0u64
+            let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+            assert !jhk_inspect_hw_counts().modal_open
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+        }
+
+        // A bookmarks without leaking into `state.hovered_key`.
+        let before: u32 = jei_hot_box_snapshot().bookmark_count
+        assert jvl_t_press_key(sim, marrow.KEY_A)
+        assert jei_hot_box_snapshot().bookmark_count == before + 1u32
+        let (_, hk_a, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert hk_a == 0u64
+        assert jei_load_live_snapshot().hovered_key == 0u64
+
+        // T opens the recipe tree on a craftable item and cancels the key.
+        assert jvl_t_press_key(sim, marrow.KEY_T)
+        let (dag_open, hk_t, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert dag_open && hk_t == 0u64
+        let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+        let (dag_closed, _, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert !dag_closed
+
+        // T over an uncraftable item is NOT swallowed (keeps Creative's T-to-search hotkey usable).
+        jvl_t_hover_vanilla_slot(sim, 2u64, k_bedrock, -1i32)
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        assert !jvl_t_press_key(sim, marrow.KEY_T)
+        let (dag_bed, _, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert !dag_bed
+
+        // Sub-tick tap via `key_just_pressed` triggers once.
+        jvl_t_hover_vanilla_slot(sim, 3u64, k_planks, -1i32)
+        marrow.sim_advance_frame(sim)
+        on_hud_2d()
+        marrow.sim_tap_key(sim, marrow.KEY_R)
+        on_client_tick()
+        assert jhk_inspect_hw_counts().modal_open
+        assert jei_load_live_snapshot().hovered_key == 0u64
+        marrow.sim_advance_frame(sim)
+        on_client_tick()
+        let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+        assert !jhk_inspect_hw_counts().modal_open
+
+        // Rebound `SHOW_RECIPES` (G) works and old R stops triggering.
+        match jhk_try_claim_existing() {
+            .Ready { handle, persisted, slot } => {
+                let b: JhkLiveBox = move slot
+                b.config.keybind_codes[JHK_KB_SHOW_RECIPES] = marrow.KEY_G
+                b.config.keybind_mods[JHK_KB_SHOW_RECIPES] = 0u8
+                jhk_sync_core_keybinds_from_config(mut b.state, b.config)
+                jhk_release_live_box(handle, persisted, move b)
+            }
+            _ => { assert false }
+        }
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        assert !jvl_t_press_key(sim, marrow.KEY_R)
+        assert !jhk_inspect_hw_counts().modal_open
+        assert jvl_t_press_key(sim, marrow.KEY_G)
+        assert jhk_inspect_hw_counts().modal_open
+        let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+
+        // Air and cleared tooltips do not trigger or cancel keys.
+        jvl_t_hover_vanilla_slot(sim, 4u64, k_air, -1i32)
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        assert !jvl_t_press_key(sim, marrow.KEY_G)
+        marrow.sim_clear_hovered_tooltip(sim)
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        assert !jvl_t_press_key(sim, marrow.KEY_G)
+        assert !jhk_inspect_hw_counts().modal_open
+
+        on_shutdown()
+    }
+}
+
+test "jei_v2_vanilla_slot_hidden_overlay_and_marrow_screen_guards" {
+    let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, jvl_t_small_vcat_hex())
+        marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, prim.encode_hex_bytes(jvl_t_vanilla_mrc2().view_of()))
+        on_init()
+        jvl_t_enter_world(sim)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        on_hud_2d()
+
+        // Hide item list with Ctrl+O: A and T stay off (no uncancelled T), while R still opens recipes.
+        jvl_t_tap_ctrl_o(sim)
+        assert !jei_load_live_snapshot().visible
+        jvl_t_hover_vanilla_slot(sim, 1u64, k_planks, -1i32)
+        on_hud_2d()
+        let before: u32 = jei_hot_box_snapshot().bookmark_count
+        assert !jvl_t_press_key(sim, marrow.KEY_A)
+        assert jei_hot_box_snapshot().bookmark_count == before
+        assert !jvl_t_press_key(sim, marrow.KEY_T)
+        let (dag_hidden, _, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert !dag_hidden
+        assert jvl_t_press_key(sim, marrow.KEY_R)
+        assert jhk_inspect_hw_counts().modal_open
+        let _: bool = jvl_t_press_key(sim, marrow.KEY_ESCAPE)
+
+        // Closing the screen clears `vanilla_hover_key` immediately without waiting for `on_hud_2d`.
+        on_hud_2d()
+        let (_, _, vhk_before): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert vhk_before == k_planks
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        on_client_tick()
+        let (_, _, vhk_closed): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert vhk_closed == 0u64
+
+        // `MENU_SCREEN_FLAG_MARROW_SCREEN` ignores `Ui.hovered_tooltip` (mod screens use `hovered_ingredient`).
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        let no_stacks: [marrow.StackHandle; 1] = [marrow.stack_handle_empty()]
+        let no_data: [i32; 0] = []
+        let metas: [marrow.MenuSlotMeta; 1] = [marrow.menu_slot_meta_empty()]
+        marrow.sim_set_menu(sim, 0u64, marrow.marrow_screen_container_id(0x5402u32), 1i32, 0u32, no_stacks, marrow.stack_handle_empty(), no_data)
+        let sinfo: marrow.MenuScreenInfo = marrow.menu_screen_info_empty()
+        sinfo.screen_gen = 1u64
+        sinfo.container_id = marrow.marrow_screen_container_id(0x5402u32)
+        sinfo.flags = marrow.MENU_SCREEN_FLAG_MARROW_SCREEN
+        marrow.sim_set_menu_screen_meta(sim, sinfo, metas)
+        on_hud_2d()
+        let (_, _, vhk_ms): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert vhk_ms == 0u64
+        assert !jvl_t_press_key(sim, marrow.KEY_R)
+
+        // `on_world_load` clears `vanilla_hover_key` even when no saved world blob exists.
+        sinfo.flags = 0u32
+        sinfo.container_id = 3i32
+        marrow.sim_set_menu(sim, content.id_hash_full("minecraft:generic_9x3"), 3i32, 1i32, 0u32, no_stacks, marrow.stack_handle_empty(), no_data)
+        marrow.sim_set_menu_screen_meta(sim, sinfo, metas)
+        on_hud_2d()
+        let (_, _, vhk_wl0): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert vhk_wl0 == k_planks
+        on_world_load()
+        let (_, _, vhk_wl1): (bool, u64, u64) = jvl_t_dag_and_hover()
+        assert vhk_wl1 == 0u64
+
+        on_shutdown()
+    }
+}
+
+test "jei_v2_vanilla_slot_respects_focused_text_boxes" {
+    let k_planks: u64 = content.CanonicalKey.item("minecraft", "oak_planks").id_hash
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, jvl_t_small_vcat_hex())
+        marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, prim.encode_hex_bytes(jvl_t_vanilla_mrc2().view_of()))
+        on_init()
+        jvl_t_enter_world(sim)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        jvl_t_set_screen_flags(sim, "0", "0", "1", "0", "0", "0")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 320.0f32
+            s.pointer_y = 180.0f32
+        })
+
+        // Anvil with its rename EditBox focused: R, U, A, and T are all left alone.
+        let no_stacks: [marrow.StackHandle; 1] = [marrow.stack_handle_empty()]
+        let no_data: [i32; 0] = []
+        let metas: [marrow.MenuSlotMeta; 1] = [marrow.menu_slot_meta_empty()]
+        marrow.sim_set_menu(sim, content.id_hash_full("minecraft:anvil"), 3i32, 1i32, 0u32, no_stacks, marrow.stack_handle_empty(), no_data)
+        let sinfo: marrow.MenuScreenInfo = marrow.menu_screen_info_empty()
+        sinfo.screen_gen = 1u64
+        sinfo.container_id = 3i32
+        sinfo.flags = marrow.MENU_SCREEN_FLAG_TEXT_FOCUSED
+        marrow.sim_set_menu_screen_meta(sim, sinfo, metas)
+        jvl_t_hover_vanilla_slot(sim, 1u64, k_planks, -1i32)
+        on_hud_2d()
+
+        let before: u32 = jei_hot_box_snapshot().bookmark_count
+        for key in [marrow.KEY_R, marrow.KEY_U, marrow.KEY_A, marrow.KEY_T] {
+            assert !jvl_t_press_key(sim, key)
+            assert !jhk_inspect_hw_counts().modal_open
+            let (dag, _, _): (bool, u64, u64) = jvl_t_dag_and_hover()
+            assert !dag
+        }
+        assert jei_hot_box_snapshot().bookmark_count == before
+
+        // Blurring the text box restores R.
+        sinfo.flags = 0u32
+        marrow.sim_set_menu_screen_meta(sim, sinfo, metas)
+        on_hud_2d()
+        assert jvl_t_press_key(sim, marrow.KEY_R)
+        assert jhk_inspect_hw_counts().modal_open
+
+        on_shutdown()
+    }
+}
+
+test "jei_v2_potion_subtype_key_matches_makers_and_is_zero_alloc" {
+    let pi: u64 = 0u64
+    while pi < JEI_VANILLA_POTION_COUNT {
+        let pot: str = JEI_VANILLA_POTIONS[pi]
+        let ph: u64 = content.canonical_item_hash("minecraft", pot)
+        assert jhk_potion_subtype_key(vanilla_item_key("potion"), ph) == vanilla_potion_key("potion", pot)
+        assert jhk_potion_subtype_key(vanilla_item_key("splash_potion"), ph) == vanilla_potion_key("splash_potion", pot)
+        assert jhk_potion_subtype_key(vanilla_item_key("lingering_potion"), ph) == vanilla_potion_key("lingering_potion", pot)
+        assert jhk_potion_subtype_key(vanilla_item_key("tipped_arrow"), ph) == vanilla_tipped_arrow_key(pot)
+        pi += 1u64
+    }
+    let swift: u64 = content.id_hash_full("minecraft:swiftness")
+    assert jhk_potion_subtype_key(vanilla_item_key("stick"), swift) == vanilla_item_key("stick")
+    assert jhk_potion_subtype_key(vanilla_item_key("potion"), 5u64) == vanilla_item_key("potion")
+    assert jhk_potion_subtype_key(vanilla_item_key("potion"), 0u64) == vanilla_item_key("potion")
+
+    // Also verify `jhk_read_vanilla_hover_key` resolves a hovered potion slot via `menu_item_details`
+    // inside the `@budget(max_heap_allocs: 0)` helper.
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let k_pot: u64 = vanilla_item_key("potion")
+        let stacks: [marrow.StackHandle; 1] = [marrow.StackHandle {
+            key: resource.key_from_bits(k_pot), amount: 1i64, aux_val: 0u64,
+        }]
+        let no_data: [i32; 0] = []
+        marrow.sim_set_menu(sim, content.id_hash_full("minecraft:generic_9x3"), 4i32, 1i32, 0u32, stacks, marrow.stack_handle_empty(), no_data)
+        let det: marrow.SimItemDetails = marrow.SimItemDetails {
+            details: marrow.ItemDetails {
+                max_stack: 1u32, damage: 0u32, max_damage: 0u32,
+                potion_hash: swift, enchant_count: 0u32, lore_lines: 0u32,
+                book_pages: 0u32, flags: 0u32,
+            }
+            enchantments: Vec.new<marrow.ItemEnchantment>()
+            display_name: ""
+            custom_name: ""
+            book_title: ""
+            book_author: ""
+            lore: Vec.new<str>()
+            pages: Vec.new<str>()
+            custom_data: ""
+        }
+        marrow.sim_set_menu_item_details(sim, 0u32, move det)
+        jvl_t_hover_vanilla_slot(sim, 1u64, k_pot, 0i32)
+        assert jhk_read_vanilla_hover_key() == vanilla_potion_key("potion", "swiftness")
+    }
+}
+

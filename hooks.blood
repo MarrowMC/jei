@@ -982,6 +982,10 @@ priv struct JhkLiveBox {
     pub esc_tap_latched_tick: u64
     /// `true` when the pointer hovered the wrench config button on the most recent HUD frame.
     pub config_btn_hovered: bool
+    /// Canonical key of the item hovered in a vanilla Minecraft slot (`0` when none).
+    /// Kept separate from `state.state.hovered_key` so only recipe lookups, bookmarks, and the
+    /// recipe tree act on it, never cheat, hide, or transfer keys.
+    pub vanilla_hover_key: u64
     /// `true` once the current physical key press for slot 17 (`JHK_KB_CHEAT_CONFIG_BTN`) toggled cheat mode.
     pub cheat_cfg_key_consumed: bool
     /// Physical key code tracked by `cheat_cfg_key_consumed` (`0` when unbound or idle).
@@ -1204,6 +1208,7 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         esc_tap_latched: false
         esc_tap_latched_tick: 0u64
         config_btn_hovered: false
+        vanilla_hover_key: 0u64
         cheat_cfg_key_consumed: false
         cheat_cfg_key_code: 0u32
         last_hud_vw: 0.0f32
@@ -1636,6 +1641,148 @@ priv fn jhk_is_mc_creative_search_with(
     host_screen_open
         && !jhk_is_marrow_screen_open_with(self_ov, self_bm, self_modal)
         && jhk_cfg_is_truthy(marrow.Core.cfg_get_str(JHK_MC_CREATIVE_SEARCH_CFG_KEY, ""))
+}
+
+/// Returns `true` while typed keys on the open screen belong to a focused text box on that screen
+/// (creative search, anvil rename, recipe book search, or a focused Marrow `Ui.text_edit`).
+/// JEI's own search box can also set `MENU_SCREEN_FLAG_TEXT_FOCUSED`, so callers check JEI search
+/// focus separately before treating this as an external text box.
+@budget(max_heap_allocs: 0)
+priv fn jhk_is_host_typing_with(
+    host_screen_open: bool,
+    self_ov: marrow.Rect,
+    self_bm: marrow.Rect,
+    self_modal: marrow.Rect,
+) -> bool needs { marrow.Core, marrow.Ui } {
+    if !host_screen_open {
+        return false
+    }
+    if jhk_is_mc_creative_search_with(host_screen_open, self_ov, self_bm, self_modal) {
+        return true
+    }
+    marrow.Ui.menu_screen_info() is .Some(info) && marrow.menu_screen_text_focused(info)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_potion_container_path(item_hash: u64) -> str {
+    if item_hash == vanilla_item_key("potion") {
+        "potion"
+    } else if item_hash == vanilla_item_key("splash_potion") {
+        "splash_potion"
+    } else if item_hash == vanilla_item_key("lingering_potion") {
+        "lingering_potion"
+    } else if item_hash == vanilla_item_key("tipped_arrow") {
+        "tipped_arrow"
+    } else {
+        ""
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_hash_minecraft_subtype(container: str, pot: str) -> u64 {
+    let prefix: [u8] = "minecraft:"
+    let cb: [u8] = container
+    let pb: [u8] = pot
+    if prefix.len() + cb.len() + 1u64 + pb.len() > 64u64 {
+        return 0u64
+    }
+    let buf: [u8; 64] = [0u8; 64]
+    let pos: u64 = 0u64
+    let i: u64 = 0u64
+    while i < prefix.len() {
+        buf[pos] = prefix[i]
+        pos += 1u64
+        i += 1u64
+    }
+    i = 0u64
+    while i < cb.len() {
+        buf[pos] = cb[i]
+        pos += 1u64
+        i += 1u64
+    }
+    buf[pos] = '/'
+    pos += 1u64
+    i = 0u64
+    while i < pb.len() {
+        buf[pos] = pb[i]
+        pos += 1u64
+        i += 1u64
+    }
+    prim.id_hash_full(buf[0u64..pos])
+}
+
+/// Maps a vanilla potion or tipped arrow (`item_hash`) carrying `potion_hash` to JEI's synthetic
+/// subtype recipe key (`minecraft:<container>/<potion>`) with zero heap allocations. Returns
+/// `item_hash` unchanged for other items and unknown or missing potions.
+@budget(max_heap_allocs: 0)
+priv fn jhk_potion_subtype_key(item_hash: u64, potion_hash: u64) -> u64 {
+    if potion_hash == 0u64 {
+        return item_hash
+    }
+    let container: str = jhk_potion_container_path(item_hash)
+    if container.len() == 0u64 {
+        return item_hash
+    }
+    let pi: u64 = 0u64
+    while pi < JEI_VANILLA_POTION_COUNT {
+        let pot: str = JEI_VANILLA_POTIONS[pi]
+        if vanilla_item_key(pot) == potion_hash {
+            let h: u64 = jhk_hash_minecraft_subtype(container, pot)
+            return if h != 0u64 { h } else { item_hash }
+        }
+        pi += 1u64
+    }
+    item_hash
+}
+
+/// Reads the canonical key of the item whose vanilla tooltip is active on an open Minecraft
+/// container screen, or `0` when none is hovered or a `MarrowScreen`/suppressed screen is open.
+@budget(max_heap_allocs: 0)
+priv fn jhk_read_vanilla_hover_key() -> u64 needs { marrow.Ui } {
+    if marrow.Ui.menu_screen_info() is .Some(si) {
+        let deny: u32 = marrow.MENU_SCREEN_FLAG_MARROW_SCREEN
+            | marrow.MENU_SCREEN_FLAG_NON_CONTAINER
+            | marrow.MENU_SCREEN_FLAG_DISABLE_OVERLAYS
+        if (si.flags & deny) != 0u32 {
+            return 0u64
+        }
+    }
+    let .Some(tip) = marrow.Ui.hovered_tooltip() else { return 0u64 }
+    if tip.item_hash == 0u64 || tip.count == 0u32 || tip.item_hash == prim.id_hash_full("minecraft:air") {
+        return 0u64
+    }
+    if tip.slot >= 0i32 && jhk_potion_container_path(tip.item_hash).len() > 0u64 {
+        if marrow.Ui.menu_item_details(tip.slot.to_u32()) is .Some(det) {
+            return jhk_potion_subtype_key(tip.item_hash, det.potion_hash)
+        }
+    }
+    tip.item_hash
+}
+
+/// Returns the item targeted by recipe lookup keys: JEI's own (or a mod slot's) `hovered_key`
+/// first, else `vanilla_hover_key` when a host screen is open and no JEI window covers it.
+@budget(max_heap_allocs: 0)
+priv fn jhk_lookup_key(box_val: JhkLiveBox, host_screen_open: bool) -> u64 {
+    if box_val.state.state.hovered_key != 0u64 {
+        return box_val.state.state.hovered_key
+    }
+    if !host_screen_open
+        || box_val.config_screen.open
+        || box_val.state.recipe_modal.visible
+        || box_val.state.dag_modal.visible
+    {
+        return 0u64
+    }
+    box_val.vanilla_hover_key
+}
+
+@budget(max_heap_allocs: 0)
+priv fn jhk_has_producing_recipe(st: JeiRuntimeState, key: u64) -> bool {
+    if key == 0u64 {
+        return false
+    }
+    let (lo, hi): (u32, u32) = craft.RecipeIndex.recipes_producing_range(st.recipes, key)
+    lo < hi
 }
 
 priv fn jhk_read_always_show(fallback: bool) -> bool needs { marrow.Save } {
@@ -3569,15 +3716,21 @@ priv fn jhk_release_falling_keys(mut st: JeiRuntimeState, falling: u16, mods: u8
     }
 }
 
+/// Returns `true` while `code` is held or was tapped between client ticks.
+@budget(max_heap_allocs: 0)
+priv fn jhk_key_pressed(code: u32) -> bool needs { marrow.Input } {
+    marrow.Input.key_down(code) || marrow.Input.key_just_pressed(code)
+}
+
 priv fn jhk_read_keys_mask() -> u16 needs { marrow.Input } {
     let m: u16 = 0u16
-    if marrow.Input.key_down(marrow.KEY_O) { m = m | JEI_KEY_BIT_O }
-    if marrow.Input.key_down(marrow.KEY_R) { m = m | JEI_KEY_BIT_R }
-    if marrow.Input.key_down(marrow.KEY_U) { m = m | JEI_KEY_BIT_U }
-    if marrow.Input.key_down(marrow.KEY_A) { m = m | JEI_KEY_BIT_A }
-    if marrow.Input.key_down(marrow.KEY_BACKSPACE) { m = m | JEI_KEY_BIT_BACKSPACE }
-    if marrow.Input.key_down(marrow.KEY_F7) { m = m | JEI_KEY_BIT_F7 }
-    if marrow.Input.key_down(marrow.KEY_F9) { m = m | JEI_KEY_BIT_F9 }
+    if jhk_key_pressed(marrow.KEY_O) { m = m | JEI_KEY_BIT_O }
+    if jhk_key_pressed(marrow.KEY_R) { m = m | JEI_KEY_BIT_R }
+    if jhk_key_pressed(marrow.KEY_U) { m = m | JEI_KEY_BIT_U }
+    if jhk_key_pressed(marrow.KEY_A) { m = m | JEI_KEY_BIT_A }
+    if jhk_key_pressed(marrow.KEY_BACKSPACE) { m = m | JEI_KEY_BIT_BACKSPACE }
+    if jhk_key_pressed(marrow.KEY_F7) { m = m | JEI_KEY_BIT_F7 }
+    if jhk_key_pressed(marrow.KEY_F9) { m = m | JEI_KEY_BIT_F9 }
     m
 }
 
@@ -3609,7 +3762,7 @@ priv fn jhk_read_cfg_keys_mask(cfg: JeiConfig) -> u64 needs { marrow.Input } {
     while i < CONFIG_KEYBIND_COUNT {
         if i != JHK_KB_PAUSE_CYCLING && !jhk_is_default_core_key(cfg, i) {
             let code: u32 = cfg.keybind_codes[i]
-            if code >= 32u32 && code < 512u32 && marrow.Input.key_down(code) {
+            if code >= 32u32 && code < 512u32 && jhk_key_pressed(code) {
                 m = m | (1u64 << i)
             }
         }
@@ -4271,6 +4424,8 @@ priv fn jhk_dispatch_cfg_keybinds(
     scr_open: bool,
     search_visible: bool,
     hovered: u64,
+    lookup: u64,
+    visible_lookup: u64,
     now_ms: u64,
 ) -> bool needs { marrow.Core, marrow.Ui, marrow.WorldRead, marrow.Save } {
     let profile_changed: bool = false
@@ -4281,7 +4436,7 @@ priv fn jhk_dispatch_cfg_keybinds(
             let code: u32 = box_val.config.keybind_codes[i]
             let want_m: u8 = box_val.config.keybind_mods[i]
             if code >= 32u32 && code < 512u32 && jhk_mods_match(mods, want_m) {
-                let typing: bool = box_val.state.key_focus == KeyFocus.TextInput
+                let typing: bool = box_val.state.key_focus == KeyFocus.TextInput || box_val.sdk_search_owned
                 let has_cmd_mod: bool = (want_m & JHK_CMD_MOD_MASK) != 0u8
                 let allow: bool = if i == JHK_KB_PREV_SEARCH || i == JHK_KB_NEXT_SEARCH {
                     // `Ui.text_edit` consumes `KEY_UP` and `KEY_DOWN` without Ctrl/Alt/Super
@@ -4312,21 +4467,21 @@ priv fn jhk_dispatch_cfg_keybinds(
                             marrow.Ui.set_focus(jhk_search_widget_focus_id())
                         }
                     } else if i == JHK_KB_SHOW_RECIPES {
-                        if gui_active && hovered != 0u64 && jei_open_recipes_for(mut box_val.state, hovered) {
+                        if gui_active && lookup != 0u64 && jei_open_recipes_for(mut box_val.state, lookup) {
                             box_val.recipe_modal_page = 0u32
                             box_val.last_recipe_total_pages = 0u32
-                            jhk_record_lookup_history(mut box_val, hovered)
+                            jhk_record_lookup_history(mut box_val, lookup)
                             profile_changed = true
                         }
                     } else if i == JHK_KB_SHOW_USES {
-                        if gui_active && hovered != 0u64 && jei_open_uses_for(mut box_val.state, hovered) {
+                        if gui_active && lookup != 0u64 && jei_open_uses_for(mut box_val.state, lookup) {
                             box_val.recipe_modal_page = 0u32
                             box_val.last_recipe_total_pages = 0u32
-                            jhk_record_lookup_history(mut box_val, hovered)
+                            jhk_record_lookup_history(mut box_val, lookup)
                             profile_changed = true
                         }
                     } else if i == JHK_KB_TOGGLE_BOOKMARK {
-                        if gui_active && hovered != 0u64 && jhk_toggle_bookmark_with_cfg(mut box_val, hovered) {
+                        if gui_active && visible_lookup != 0u64 && jhk_toggle_bookmark_with_cfg(mut box_val, visible_lookup) {
                             profile_changed = true
                         }
                     } else if i == JHK_KB_RECIPE_BACK {
@@ -4517,8 +4672,8 @@ priv fn jhk_dispatch_cfg_keybinds(
                             box_val.state.dag_modal.visible = false
                         } else if box_val.state.recipe_modal.visible {
                             let _: bool = jhk_open_dag_tree(mut box_val, 0u32, 0u64, 1i64)
-                        } else if gui_active && hovered != 0u64 {
-                            let _: bool = jhk_open_dag_tree(mut box_val, 0u32, hovered, 1i64)
+                        } else if gui_active && visible_lookup != 0u64 {
+                            let _: bool = jhk_open_dag_tree(mut box_val, 0u32, visible_lookup, 1i64)
                         }
                     }
                 }
@@ -4766,6 +4921,7 @@ priv fn jhk_close_modals_on_screen_change(
             && (cur_excl.w != box_val.prev_center_excl.w || cur_excl.h != box_val.prev_center_excl.h)
         if closed || switched_id || switched_vkind || switched_excl {
             box_val.vanilla_transfer = .None
+            box_val.vanilla_hover_key = 0u64
             if box_val.state.recipe_modal.visible
                 || box_val.state.dag_modal.visible
                 || box_val.state.active_category_hash != 0u64
@@ -5249,6 +5405,7 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } 
             box_val.esc_tap_latched = false
             box_val.esc_tap_latched_tick = 0u64
             box_val.config_btn_hovered = false
+            box_val.vanilla_hover_key = 0u64
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
             jhk_clear_hud_rects(mut box_val)
@@ -5918,6 +6075,7 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
             box_val.prev_input_typed_len = cn
             if hud_hidden || !in_world {
                 box_val.input_mouse_captured_mask = 0u32
+                box_val.vanilla_hover_key = 0u64
                 return
             }
             let always_show: bool = jhk_read_always_show(box_val.always_show)
@@ -5931,6 +6089,9 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                 in_world,
             )
             let screen_active: bool = host_screen_open || any_modal || box_val.config_screen.open
+            if !host_screen_open {
+                box_val.vanilla_hover_key = 0u64
+            }
             if idle_hidden {
                 box_val.input_mouse_captured_mask = 0u32
                 if !screen_active {
@@ -5939,15 +6100,22 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         box_val.snap_dirty = true
                     }
                 }
-                let creative_search_idle: bool = jhk_is_mc_creative_search_with(
+                let host_typing_idle: bool = jhk_is_host_typing_with(
                     host_screen_open,
                     box_val.last_ov_rect,
                     box_val.last_bm_rect,
                     box_val.last_modal_rect,
                 )
                 if host_screen_open
-                    && (!creative_search_idle || (mods & JHK_CMD_MOD_MASK) != 0u8)
+                    && (!host_typing_idle || (mods & JHK_CMD_MOD_MASK) != 0u8)
                     && jhk_input_cfg_key_active(box_val.config, JHK_KB_TOGGLE_OVERLAY, mods, mut box_val.input_tap_seen)
+                {
+                    marrow.Core.cancel_event()
+                } else if host_screen_open
+                    && !host_typing_idle
+                    && jhk_lookup_key(box_val, host_screen_open) != 0u64
+                    && (jhk_input_cfg_key_active(box_val.config, JHK_KB_SHOW_RECIPES, mods, mut box_val.input_tap_seen)
+                        || jhk_input_cfg_key_active(box_val.config, JHK_KB_SHOW_USES, mods, mut box_val.input_tap_seen))
                 {
                     marrow.Core.cancel_event()
                 }
@@ -5974,7 +6142,7 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
             let capturing: bool = box_val.config_screen.open && box_val.config_screen.listening_keybind >= 0i32
             let text_focused: bool = search_visible
                 && (box_val.state.key_focus == KeyFocus.TextInput || box_val.sdk_search_owned)
-            let creative_search_active: bool = jhk_is_mc_creative_search_with(
+            let host_typing: bool = jhk_is_host_typing_with(
                 host_screen_open,
                 box_val.last_ov_rect,
                 box_val.last_bm_rect,
@@ -6022,8 +6190,9 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
             } else if text_focused {
                 cancel_other = jhk_input_any_typing_key(mods, mut box_val.input_tap_seen)
             } else {
-                let hovered: u64 = box_val.state.state.hovered_key
-                let allow_cmd_bind: bool = !creative_search_active || (mods & JHK_CMD_MOD_MASK) != 0u8
+                let jei_hovered: u64 = box_val.state.state.hovered_key
+                let lookup: u64 = jhk_lookup_key(box_val, host_screen_open)
+                let allow_cmd_bind: bool = !host_typing || (mods & JHK_CMD_MOD_MASK) != 0u8
                 if (any_modal || box_val.config_screen.open)
                     && (mods & JHK_CMD_MOD_MASK) == 0u8
                     && jhk_input_key_active(marrow.KEY_E, mut box_val.input_tap_seen)
@@ -6039,8 +6208,12 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                     && jhk_input_cfg_key_active(box_val.config, JHK_KB_FOCUS_SEARCH, mods, mut box_val.input_tap_seen)
                 {
                     cancel_other = true
-                } else if !box_val.config_screen.open && !creative_search_active {
-                    let over_target: bool = hovered != 0u64 || pointer_in_jei
+                } else if !box_val.config_screen.open && !host_typing {
+                    let over_target: bool = lookup != 0u64 || pointer_in_jei
+                    // Only swallow T over a vanilla slot when a recipe exists, preserving Creative's
+                    // T-to-search hotkey over uncraftable items.
+                    let tree_target: bool = jei_hovered != 0u64
+                        || (lookup != 0u64 && (!box_val.assets_loaded || jhk_has_producing_recipe(box_val.state, lookup)))
                     if over_target
                         && (jhk_input_cfg_key_active(box_val.config, JHK_KB_SHOW_RECIPES, mods, mut box_val.input_tap_seen)
                             || jhk_input_cfg_key_active(box_val.config, JHK_KB_SHOW_USES, mods, mut box_val.input_tap_seen)
@@ -6051,7 +6224,7 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         && jhk_input_cfg_key_active(box_val.config, JHK_KB_RECIPE_BACK, mods, mut box_val.input_tap_seen)
                     {
                         cancel_other = true
-                    } else if hovered != 0u64
+                    } else if tree_target
                         && jhk_input_cfg_key_active(box_val.config, JHK_KB_RECIPE_TREE, mods, mut box_val.input_tap_seen)
                     {
                         cancel_other = true
@@ -6166,6 +6339,9 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 in_world,
                 hud_hidden,
             )
+            if hud_hidden || !in_world || !host_screen_open {
+                box_val.vanilla_hover_key = 0u64
+            }
             let hover_cleared: bool = if !interactive_surface {
                 jhk_clear_hover_on_box(mut box_val)
             } else {
@@ -6203,7 +6379,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             let falling: u16 = prev_tick_mask & (cur_mask ^ 0xFFFFu16)
             let cur_cfg_mask: u64 = jhk_read_cfg_keys_mask(box_val.config)
             let cfg_rising: u64 = cur_cfg_mask & (box_val.prev_cfg_keys_mask ^ 0xFFFF_FFFF_FFFF_FFFFu64)
-            let creative_search_active: bool = jhk_is_mc_creative_search_with(
+            let host_typing: bool = jhk_is_host_typing_with(
                 host_screen_open,
                 box_val.last_ov_rect,
                 box_val.last_bm_rect,
@@ -6214,7 +6390,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 && box_val.state.key_focus != KeyFocus.TextInput
                 && !box_val.sdk_search_owned
             let want_hotbar: bool = interactive_surface
-                && !creative_search_active
+                && !host_typing
                 && box_val.config.cheat_to_hotbar
                 && jh_cheat_enabled(box_val.state)
                 && box_val.state.key_focus != KeyFocus.TextInput
@@ -6326,29 +6502,35 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             let prev_bmk_vis: bool = box_val.state.bookmarks_visible
             let prev_focus: KeyFocus = box_val.state.key_focus
             let hovered: u64 = box_val.state.state.hovered_key
+            let lookup: u64 = jhk_lookup_key(box_val, host_screen_open)
             let scr_open: bool = host_screen_open
 
             if (rising & JEI_KEY_BIT_O) != 0u16
-                && (!creative_search_active || (mods & JHK_CMD_MOD_MASK) != 0u8)
+                && (!host_typing || (mods & JHK_CMD_MOD_MASK) != 0u8)
                 && jhk_is_default_core_key(box_val.config, JHK_KB_TOGGLE_OVERLAY)
             {
                 let _: bool = jei_handle_key(mut box_val.state, marrow.KEY_O, mods, true, scr_open, hovered)
             }
+            // While the item list is hidden with Ctrl+O, keep R and U active on vanilla slots,
+            // but leave A (unseen bookmark list) and T (not cancelled in idle_hidden) off.
+            let visible_lookup: u64 = if box_val.state.state.visible { lookup } else { hovered }
             let h_r: bool = if !box_val.config_screen.open
-                && !creative_search_active
+                && !host_typing
+                && !box_val.sdk_search_owned
                 && (rising & JEI_KEY_BIT_R) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_SHOW_RECIPES)
             {
-                jei_handle_key(mut box_val.state, marrow.KEY_R, mods, true, scr_open, hovered)
+                jei_handle_key(mut box_val.state, marrow.KEY_R, mods, true, scr_open, lookup)
             } else {
                 false
             }
             let h_u: bool = if !box_val.config_screen.open
-                && !creative_search_active
+                && !host_typing
+                && !box_val.sdk_search_owned
                 && (rising & JEI_KEY_BIT_U) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_SHOW_USES)
             {
-                jei_handle_key(mut box_val.state, marrow.KEY_U, mods, true, scr_open, hovered)
+                jei_handle_key(mut box_val.state, marrow.KEY_U, mods, true, scr_open, lookup)
             } else {
                 false
             }
@@ -6358,8 +6540,9 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             let sdk_owns_search: bool = box_val.sdk_search_owned
                 && (prev_focus == KeyFocus.TextInput || box_val.state.key_focus == KeyFocus.TextInput)
             if !box_val.config_screen.open
-                && !creative_search_active
+                && !host_typing
                 && !sdk_owns_search
+                && !box_val.sdk_search_owned
                 && (rising & JEI_KEY_BIT_A) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_TOGGLE_BOOKMARK)
             {
@@ -6368,13 +6551,18 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                     && (mods & JHK_CMD_MOD_MASK) == 0u8
                     && (box_val.config.bookmark_output_as_recipe || box_val.config.bookmark_add_pos == .Front)
                 {
-                    let _: bool = jhk_toggle_bookmark_with_cfg(mut box_val, hovered)
+                    let _: bool = jhk_toggle_bookmark_with_cfg(mut box_val, visible_lookup)
                 } else {
-                    let _: bool = jei_handle_key(mut box_val.state, marrow.KEY_A, mods, true, scr_open, hovered)
+                    let _: bool = jei_handle_key(mut box_val.state, marrow.KEY_A, mods, true, scr_open, visible_lookup)
                 }
             }
+            if hovered == 0u64 {
+                // `jei_handle_key` stores its key argument into `state.hovered_key` on match;
+                // restore `0` so vanilla-slot lookups never leak into cheat, hide, or transfer keys.
+                box_val.state.state.hovered_key = 0u64
+            }
             let h_bs: bool = if !box_val.config_screen.open
-                && !creative_search_active
+                && !host_typing
                 && !sdk_owns_search
                 && (rising & JEI_KEY_BIT_BACKSPACE) != 0u16
                 && jhk_is_default_core_key(box_val.config, JHK_KB_RECIPE_BACK)
@@ -6386,7 +6574,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             if prev_focus != KeyFocus.TextInput && (h_r || h_u) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_recipe_total_pages = 0u32
-                jhk_record_lookup_history(mut box_val, hovered)
+                jhk_record_lookup_history(mut box_val, lookup)
             } else if prev_focus != KeyFocus.TextInput && h_bs {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_recipe_total_pages = 0u32
@@ -6424,7 +6612,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 in_world,
                 hud_hidden,
             )
-            let eff_cfg_rising: u64 = if creative_search_active {
+            let eff_cfg_rising: u64 = if host_typing {
                 if (mods & JHK_CMD_MOD_MASK) != 0u8 {
                     cfg_rising & ((1u64 << JHK_KB_TOGGLE_OVERLAY) | (1u64 << JHK_KB_FOCUS_SEARCH))
                 } else {
@@ -6434,7 +6622,7 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 cfg_rising
             }
             let cfg_profile_changed: bool = if !box_val.config_screen.open && eff_cfg_rising != 0u64 {
-                jhk_dispatch_cfg_keybinds(mut box_val, eff_cfg_rising, mods, scr_open, search_now_visible, hovered, now_ms)
+                jhk_dispatch_cfg_keybinds(mut box_val, eff_cfg_rising, mods, scr_open, search_now_visible, hovered, lookup, visible_lookup, now_ms)
             } else {
                 false
             }
@@ -8257,6 +8445,18 @@ priv fn jhk_render_hud_frame(
         box_val.state.state.hovered_key = eff_hovered
         changed = true
     }
+    let modal_now: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
+    if host_screen_open
+        && eff_hovered == 0u64
+        && !modal_now
+        && !box_val.config_screen.open
+        && !jhk_is_marrow_screen_open_with(box_val.last_ov_rect, box_val.last_bm_rect, box_val.last_modal_rect)
+    {
+        let (hx, hy): (f32, f32) = marrow.Input.mouse_pos()
+        if !jhk_point_in_jei_surface(box_val, hx, hy, vw, vh, false, true, box_val.always_show, vanilla_kind) {
+            box_val.vanilla_hover_key = jhk_read_vanilla_hover_key()
+        }
+    }
     box_val.config_btn_hovered = !box_val.config_screen.open && (act.flags & JSDK_ACT_FLAG_CONFIG_HOVERED) != 0u16
 
     if box_val.last_toast_msg.len() > 0u64 {
@@ -8295,6 +8495,7 @@ priv fn jhk_clear_hovered_key() needs { marrow.Ui, marrow.Save } {
         .Ready { handle, persisted, slot } => {
             let box_val: JhkLiveBox = move slot
             box_val.prev_hotbar_active = false
+            box_val.vanilla_hover_key = 0u64
             jhk_clear_hud_rects(mut box_val)
             let cleared_hov: bool = jhk_clear_hover_on_box(mut box_val)
             let cleared_foc: bool = jhk_dismiss_search_focus(mut box_val)
@@ -8352,6 +8553,7 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
         .Ready { handle, persisted, slot } => {
             let box_val: JhkLiveBox = move slot
             defer jhk_release_live_box(handle, persisted, move box_val)
+            box_val.vanilla_hover_key = 0u64
             if jhk_is_hud_suppressed_with(
                 box_val.last_ov_rect,
                 box_val.last_bm_rect,
@@ -8377,6 +8579,12 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
             box_val.hud_frames += 1u64
             let any_modal: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
             if !box_val.state.state.visible && !any_modal && !box_val.config_screen.open {
+                if marrow.Ui.gui_screen_open()
+                    && !jhk_is_marrow_screen_open_with(box_val.last_ov_rect, box_val.last_bm_rect, box_val.last_modal_rect)
+                {
+                    // Keep R and U available on hovered vanilla container slots while the item list is hidden.
+                    box_val.vanilla_hover_key = jhk_read_vanilla_hover_key()
+                }
                 box_val.prev_hotbar_active = false
                 jhk_clear_hud_rects(mut box_val)
                 let cleared_foc: bool = jhk_dismiss_search_focus(mut box_val)
@@ -9004,6 +9212,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
         .Ready { handle, persisted, slot } => {
             let box_val: JhkLiveBox = move slot
             box_val.vanilla_transfer = .None
+            box_val.vanilla_hover_key = 0u64
             if !jei_hooks_world_load(mut box_val.state) {
                 let stale: bool = box_val.world_loaded || box_val.profile_dirty
                 if !stale {
@@ -9049,6 +9258,7 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
             box_val.esc_tap_latched = false
             box_val.esc_tap_latched_tick = 0u64
             box_val.config_btn_hovered = false
+            box_val.vanilla_hover_key = 0u64
             box_val.cheat_cfg_key_consumed = false
             box_val.cheat_cfg_key_code = 0u32
             jhk_clear_hud_rects(mut box_val)
