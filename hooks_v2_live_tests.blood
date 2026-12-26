@@ -3431,6 +3431,23 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             assert jvl_t_find_excl_by_id(sim, "jei.overlay.excl").is_some()
             assert jhk_inspect_live_hydration().active_screen_id == 15u32
 
+            // Marrow v0.3.11 reports ID 0 for another mod's screen; JEI reads it from the virtual container_id.
+            let no_data: [i32; 0] = []
+            let sh: marrow.StackHandle = marrow.StackHandle { key: resource.key_from_bits(1u64), amount: 1i64, aux_val: 0u64 }
+            marrow.sim_set_gui_screen(sim, true, 0u32)
+            marrow.Save.cfg_set(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "1")
+            marrow.sim_set_menu(sim, 0u64, marrow.marrow_screen_container_id(0x5402u32), 0i32, 0u32, [sh], marrow.stack_handle_empty(), no_data)
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert jhk_inspect_live_hydration().active_screen_id == 0x5402u32
+            // A vanilla container keeps ID 0.
+            marrow.Save.cfg_set(JHK_MARROW_SCREEN_OPEN_CFG_KEY, "0")
+            marrow.Save.cfg_set(JHK_MC_CONTAINER_SCREEN_CFG_KEY, "1")
+            marrow.sim_set_menu(sim, 0u64, 7i32, 0i32, 0u32, [sh], marrow.stack_handle_empty(), no_data)
+            jvl_t_clear_frame_all(sim)
+            on_hud_2d()
+            assert jhk_inspect_live_hydration().active_screen_id == 0u32
+
             // 5. Crafting tab uses exact content.id_hash_full("minecraft:crafting_table"),
             //    and tag ingredient (even if stored without is_tag) resolves via MTAG to oak_log.
             let reg: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
