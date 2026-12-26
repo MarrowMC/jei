@@ -356,6 +356,10 @@ pub struct JeiSdkOverlayView {
     pub highlight_active: bool
     /// When `true`, tints search text red to indicate zero matches.
     pub search_error: bool
+    /// When `true`, the search completion popup is open: `Enter`, `Up`, and `Down` belong to the popup.
+    pub completion_open: bool = false
+    /// Rectangle of the popup drawn over the list (empty when closed). Controls under it ignore the mouse.
+    pub popup_rect: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
     /// Total item count across all pages (`0` falls back to `items.len()`).
     pub total_items: u64
     /// Global catalog index corresponding to `items[0]` for pre-sliced windows.
@@ -399,6 +403,8 @@ pub fn JeiSdkOverlayView.new() -> JeiSdkOverlayView {
         search_placeholder: "Search...",
         highlight_active: false,
         search_error: false,
+        completion_open: false,
+        popup_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32),
         total_items: 0u64,
         items_offset: 0u64,
         items: Vec.new<JeiCatalogItem>(),
@@ -907,6 +913,16 @@ priv fn jsdk_fit_count(avail: f32, pitch: f32) -> u32 {
 
 priv fn jsdk_is_dark(th: kit_vanilla.VanillaTheme) -> bool {
     th.mode == theme.ThemeMode.Dark || th.mode == theme.ThemeMode.HighContrast
+}
+
+/// Returns the search bar rectangle inside `panel`, excluding the Config button.
+@budget(max_heap_allocs: 0)
+priv fn jsdk_overlay_search_rect(panel: marrow.Rect) -> marrow.Rect {
+    let inset: f32 = JEI_GRID_BORDER_PADDING.to_f32()
+    let bar_h: f32 = JEI_GRID_NAV_HEIGHT.to_f32()
+    let iw: f32 = jsdk_max_f32(panel.w - inset * 2.0f32, 0.0f32)
+    let cfg_w: f32 = jsdk_min_f32(JEI_OVERLAY_BUTTON_SIZE.to_f32(), iw)
+    marrow.rect(panel.x + inset, panel.y + panel.h - inset - bar_h, iw - cfg_w, bar_h)
 }
 
 priv fn jsdk_to_mrect(r: JeiRectI) -> marrow.Rect {
@@ -2071,6 +2087,10 @@ priv fn jsdk_render_ingredient_overlay_inner(
     if !(panel.w > 0.0f32) {
         return act
     }
+    let over_popup: bool = view.popup_rect.w > 0.0f32
+        && view.popup_rect.h > 0.0f32
+        && marrow.Ui.hit_test(view.popup_rect)
+    let no_list_wheel: bool = search_disabled || over_popup
     jsdk_draw_exclusion_shadows(excl, view.debug_guis)
     jsdk_draw_overlay_bg(th, bg_style, .IngredientListBackgroundV2, "jei.overlay", panel, true)
 
@@ -2129,7 +2149,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
             page_col,
             page_shadow,
         )
-        if prev_i.clicked && can_prev {
+        if !over_popup && prev_i.clicked && can_prev {
             let (ok, np): (bool, u32) = jsdk_step_page(cur_page, total_pages, false, view.wrap_pages)
             if ok {
                 act.kind = .OverlayPage
@@ -2137,7 +2157,7 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 act.flags = mflags | JEI_SDK_ACT_FLAG_PREV
                 act.surface = JEI_SDK_SURF_OVERLAY
             }
-        } else if next_i.clicked && can_next {
+        } else if !over_popup && next_i.clicked && can_next {
             let (ok, np): (bool, u32) = jsdk_step_page(cur_page, total_pages, true, view.wrap_pages)
             if ok {
                 act.kind = .OverlayPage
@@ -2170,9 +2190,19 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 let is_fl: bool = if li < view.item_is_fluid.len() { view.item_is_fluid[li] } else { false }
                 let iv: marrow.ItemView = jsdk_make_item_view(item.key, reg_id, mhash, 1i64, is_fl)
                 let ov_slot_bg: Option<JeiSpriteId> = if bg_style == .Grid { .Some(.IngredientListSlotBackgroundV2) } else { .None }
-                let (sact, shov): (marrow.SlotAction, bool) = jsdk_draw_slot(
-                    th, "jei.overlay.slot.${rel}", ov_slot_bg, false, iv, sr, ir,
-                )
+                let (sact, shov): (marrow.SlotAction, bool) = if over_popup && marrow.Ui.hit_test(sr) {
+                    if ov_slot_bg is .Some(bspr) {
+                        let btint: u32 = if dark { 0x6E727CFFu32 } else { JSDK_WHITE }
+                        if !draw_jei_sprite_sdk(bspr, sr, btint) {
+                            let fb: u32 = if dark { theme.SPR_SLOT_DARK } else { theme.SPR_SLOT_LIGHT }
+                            marrow.Ui.nine_slice(fb, sr, 1.0f32, false, JSDK_WHITE)
+                        }
+                    }
+                    marrow.Ui.item("", iv, ir)
+                    (.None, false)
+                } else {
+                    jsdk_draw_slot(th, "jei.overlay.slot.${rel}", ov_slot_bg, false, iv, sr, ir)
+                }
                 if li < view.edit_hidden_rgba.len() {
                     let hcol: u32 = view.edit_hidden_rgba[li]
                     if (hcol & 0xFFu32) != 0u32 {
@@ -2253,14 +2283,14 @@ priv fn jsdk_render_ingredient_overlay_inner(
     // Row scrolling (with optional scrollbar), or mouse-wheel paging over header or grid
     if view.list.nav_mode == .Scrolling {
         let track: marrow.Rect = marrow.rect(ix + grid_r.w, grid_y, JSDK_LIST_SCROLL_W, grid_h)
-        let first: u32 = jsdk_scroll_overlay(th, l, cur_page, total, track, search_disabled, mut scroll_px)
-        if !search_disabled && act.kind == .None && first != cur_page {
+        let first: u32 = jsdk_scroll_overlay(th, l, cur_page, total, track, no_list_wheel, mut scroll_px)
+        if !no_list_wheel && act.kind == .None && first != cur_page {
             act.kind = .OverlayPage
             act.index = first
             act.flags = mflags | (if first > cur_page { JEI_SDK_ACT_FLAG_NEXT } else { JEI_SDK_ACT_FLAG_PREV })
             act.surface = JEI_SDK_SURF_OVERLAY
         }
-    } else if !search_disabled && act.kind == .None && total_pages > 1u32 && marrow.Ui.hit_test(panel) {
+    } else if !no_list_wheel && act.kind == .None && total_pages > 1u32 && marrow.Ui.hit_test(panel) {
         let scroll: f32 = marrow.Input.scroll_delta()
         if std.f32.is_finite(scroll) && scroll != 0.0f32 {
             let forward: bool = scroll < 0.0f32
@@ -2353,7 +2383,11 @@ priv fn jsdk_render_ingredient_overlay_inner(
                 "",
                 JEI_SEARCH_MAX_LENGTH.to_u32(),
                 edit_r,
-                marrow.EDIT_FLAG_BORDERLESS,
+                if view.completion_open {
+                    marrow.EDIT_FLAG_BORDERLESS | marrow.EDIT_FLAG_NO_HISTORY | marrow.EDIT_FLAG_KEEP_FOCUS_ON_SUBMIT
+                } else {
+                    marrow.EDIT_FLAG_BORDERLESS
+                },
             )
             // `edit_r` is inset inside `search_r` for padding, so catch clicks on the outer rim
             // after `text_edit` (so `text_edit`'s outside-click blur does not undo focus) and

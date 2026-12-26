@@ -164,10 +164,10 @@ priv const JHK_BUILTIN_SCREEN_MIN: u32 = 0xFF00u32
 priv const JHK_BG_STYLE_CFG_KEY: str = "jei.bg_style"
 
 /// Number of `JeiConfig` options stored as plain numbers through `jhk_config_option_*`.
-priv const JHK_CONFIG_OPTION_COUNT: u64 = 17u64
+priv const JHK_CONFIG_OPTION_COUNT: u64 = 18u64
 
 /// `marrow.Save` config keys of those options, in the order of `jhk_config_option_get`.
-priv const JHK_CONFIG_OPTION_KEYS: [str; 17] = [
+priv const JHK_CONFIG_OPTION_KEYS: [str; 18] = [
     "jei.recipe_gui_width", "jei.recipe_gui_height", "jei.max_recipe_gui_cols",
     "jei.recipe_sort_bookmarks", "jei.recipe_sort_craftable",
     "jei.lookup_history_rows", "jei.lookup_history_side",
@@ -175,6 +175,7 @@ priv const JHK_CONFIG_OPTION_KEYS: [str; 17] = [
     "jei.max_rows", "jei.max_cols",
     "jei.mod_search", "jei.tag_search", "jei.tooltip_search",
     "jei.creative_tab_search", "jei.color_search", "jei.search_short_mod_names",
+    "jei.search_completion",
 ]
 
 priv const JHK_VANILLA_INV_W: f32 = 176.0f32
@@ -443,6 +444,9 @@ priv fn jhk_clear_hover_on_box(mut box_val: JhkLiveBox) -> bool {
 
 priv const JHK_SEARCH_WIDGET_QUALIFIED_ID: str = "mod:jei/jei.overlay.search"
 
+/// Unqualified widget ID of the overlay search bar.
+priv const JHK_SEARCH_WIDGET_ID: str = "jei.overlay.search"
+
 @budget(max_heap_allocs: 0)
 priv fn jhk_search_widget_focus_id() -> u64 {
     prim.id_hash_full(JHK_SEARCH_WIDGET_QUALIFIED_ID)
@@ -461,6 +465,7 @@ priv fn jhk_dismiss_search_focus(mut box_val: JhkLiveBox) -> bool needs { marrow
     let was_sdk: bool = box_val.sdk_search_owned
     let was_key: bool = box_val.search_focus_from_key
     let was_snap: bool = box_val.snap.search_focused
+    jhk_reset_completion(mut box_val)
     if !was_focused && !was_sdk && !was_key && !was_snap {
         return false
     }
@@ -1049,6 +1054,16 @@ priv struct JhkLiveBox {
     pub last_ov_rect: marrow.Rect
     /// Cached left-hand bookmark panel or collapsed toggle strip rectangle (empty when hidden).
     pub last_bm_rect: marrow.Rect
+    /// Prefix autocomplete suggestions (`@`, `#`, `%`, `^`, `&`) for the search bar cursor.
+    pub completion: SearchCompletionOverlay
+    /// Query that `completion` was last computed for (kept on accept/dismiss so the popup stays closed).
+    pub completion_query: str
+    /// Byte cursor offset that `completion` was last computed for.
+    pub completion_cursor: u32
+    /// `client_ticks` deadline for restoring search focus after `Escape` closed only the popup (`0` = off).
+    pub completion_refocus_until: u64
+    /// Cached rectangle of the completion popup (empty when closed).
+    pub last_completion_rect: marrow.Rect
     /// Cached lookup-history strip rectangle (empty when hidden).
     pub last_hist_rect: marrow.Rect
     /// Cached edit-mode banner rectangle (empty when hidden).
@@ -1269,6 +1284,11 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         last_hud_vanilla_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
         last_ov_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
         last_bm_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+        completion: SearchCompletionOverlay.new()
+        completion_query: ""
+        completion_cursor: 0u32
+        completion_refocus_until: 0u64
+        last_completion_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
         last_hist_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
         last_edit_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
         last_modal_rect: marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
@@ -1441,7 +1461,8 @@ priv fn jhk_config_option_get(cfg: JeiConfig, idx: u64) -> u32 {
         13u64 => SearchPrefixMode.to_u32(cfg.tooltip_search),
         14u64 => SearchPrefixMode.to_u32(cfg.creative_tab_search),
         15u64 => SearchPrefixMode.to_u32(cfg.color_search),
-        _ => if cfg.search_short_mod_names { 1u32 } else { 0u32 },
+        16u64 => if cfg.search_short_mod_names { 1u32 } else { 0u32 },
+        _ => if cfg.search_completion { 1u32 } else { 0u32 },
     }
 }
 
@@ -1483,7 +1504,8 @@ priv fn jhk_config_option_set(mut cfg: JeiConfig, idx: u64, v: u32) -> bool {
         13u64 => { cfg.tooltip_search = SearchPrefixMode.from_u32(v) }
         14u64 => { cfg.creative_tab_search = SearchPrefixMode.from_u32(v) }
         15u64 => { cfg.color_search = SearchPrefixMode.from_u32(v) }
-        _ => { cfg.search_short_mod_names = on }
+        16u64 => { cfg.search_short_mod_names = on }
+        _ => { cfg.search_completion = on }
     }
     true
 }
@@ -2414,6 +2436,7 @@ priv fn jhk_ensure_assets_loaded(
     box_val.assets_ever_loaded = true
     box_val.asset_loads += 1u64
     box_val.rows_dirty = false
+    jhk_reset_completion(mut box_val)
 }
 
 priv fn jhk_audit_catalog_keys(st: JeiRuntimeState) -> (u32, u32) {
@@ -4860,7 +4883,7 @@ priv fn jhk_dispatch_cfg_keybinds(
                     // `Ui.text_edit` consumes `KEY_UP` and `KEY_DOWN` without Ctrl/Alt/Super
                     // directly when it owns search focus; preserve rebound keys and the
                     // `sdk_search_owned == false` fallback.
-                    typing && !(box_val.sdk_search_owned && !has_cmd_mod && (code == marrow.KEY_UP || code == marrow.KEY_DOWN))
+                    typing && !box_val.completion.open && !(box_val.sdk_search_owned && !has_cmd_mod && (code == marrow.KEY_UP || code == marrow.KEY_DOWN))
                 } else if i == JHK_KB_TOGGLE_OVERLAY || i == JHK_KB_FOCUS_SEARCH || i == JHK_KB_CLEAR_SEARCH {
                     true
                 } else if i == JHK_KB_CLOSE_RECIPE_GUI {
@@ -6129,6 +6152,171 @@ priv fn jhk_vanilla_container_rect(kind: u8, reported: Option<marrow.Rect>, vw: 
     marrow.rect(x0, y0, x1 - x0, y1 - y0)
 }
 
+/// Closes the completion popup and clears its cached query and cursor.
+@budget(max_heap_allocs: 0)
+priv fn jhk_reset_completion(mut box_val: JhkLiveBox) {
+    SearchCompletionOverlay.close(mut box_val.completion)
+    box_val.completion_query = ""
+    box_val.completion_cursor = 0u32
+    box_val.completion_refocus_until = 0u64
+    box_val.last_completion_rect = jhk_empty_rect()
+}
+
+/// Closes an open completion popup for `Escape` while keeping the search bar text and focus.
+/// Returns `false` when no popup was open.
+@budget(max_heap_allocs: 0)
+priv fn jhk_dismiss_completion(mut box_val: JhkLiveBox) -> bool {
+    if !box_val.completion.open {
+        return false
+    }
+    SearchCompletionOverlay.close(mut box_val.completion)
+    box_val.last_completion_rect = jhk_empty_rect()
+    box_val.completion_refocus_until = if box_val.client_ticks > std.u64.MAX - 2u64 {
+        std.u64.MAX
+    } else {
+        box_val.client_ticks + 2u64
+    }
+    true
+}
+
+/// Recomputes prefix suggestions for byte `cursor` of `query` only when `query` or `cursor` changed.
+/// Skips prefixes whose search mode is `Disabled`, and closes inside a word or on an exact single match.
+priv fn jhk_update_completion(mut box_val: JhkLiveBox, query: str, cursor: u32) {
+    if query == box_val.completion_query && cursor == box_val.completion_cursor {
+        return
+    }
+    box_val.completion_query = query.clone()
+    box_val.completion_cursor = cursor
+    box_val.completion.selected = 0u32
+    box_val.completion.scroll_offset = 0u32
+    let raw: [u8] = query
+    let at: u64 = cursor.to_u64()
+    if at < raw.len() && raw[at] != ' ' && raw[at] != '|' {
+        SearchCompletionOverlay.close(mut box_val.completion)
+        return
+    }
+    let none: Vec<str> = Vec.new<str>()
+    let modes: JeiSearchModes = box_val.state.search_modes
+    let cat: JeiCatalog = box_val.state.catalog
+    SearchCompletionOverlay.update(
+        mut box_val.completion,
+        query,
+        cursor,
+        if modes.mod_name == .Disabled { none.view_of() } else { cat.mod_names.view_of() },
+        if modes.tag == .Disabled { none.view_of() } else { cat.tags_pool.view_of() },
+        none.view_of(),
+        if modes.creative_tab == .Disabled { none.view_of() } else { cat.creative_tabs.view_of() },
+        if modes.color == .Disabled { none.view_of() } else { cat.colors.view_of() },
+        if box_val.state.resource_id_search == .Disabled { none.view_of() } else { cat.resource_ids.view_of() },
+    )
+    if box_val.completion.suggestions.len() == 1u64
+        && cmp_utf8_ci(box_val.completion.suggestions[0u64], box_val.completion.prefix_query) == 0i32
+    {
+        SearchCompletionOverlay.close(mut box_val.completion)
+    }
+}
+
+/// Runs the search bar completion popup for one frame after `jsdk_render_hud_inner`.
+/// `Up`/`Down` move selection, `Tab`/`Enter`/click accept, and the mouse wheel scrolls the popup.
+priv fn jhk_run_search_completion(
+    mut box_val: JhkLiveBox,
+    th: kit_vanilla.VanillaTheme,
+    mut act: JeiGuiSdkAction,
+    mut out_query: str,
+    mut refocus: bool,
+) needs { marrow.Ui, marrow.Input } {
+    // `Ui.text_edit` can observe the same `Escape` a frame later than `on_input`.
+    let buttons: u32 = marrow.Input.mouse_buttons()
+    let was_open: bool = box_val.completion.open
+    let focused: bool = (act.flags & JEI_SDK_ACT_FLAG_SEARCH_FOCUSED) != 0u16
+    let popup: marrow.Rect = box_val.last_completion_rect
+    let (mx, my): (f32, f32) = marrow.Input.mouse_pos()
+    let over: bool = was_open && jhk_point_in_rect(popup, mx, my)
+    let escaped: bool = box_val.completion_refocus_until > 0u64
+        && box_val.client_ticks <= box_val.completion_refocus_until
+        && (buttons == 0u32 || over)
+    if !escaped {
+        box_val.completion_refocus_until = 0u64
+    }
+    box_val.last_completion_rect = jhk_empty_rect()
+    if !box_val.config.search_completion || !(box_val.last_ov_rect.w > 0.0f32) {
+        jhk_reset_completion(mut box_val)
+        return
+    }
+    let search_r: marrow.Rect = jsdk_overlay_search_rect(box_val.last_ov_rect)
+    if search_r.w < 8.0f32 {
+        jhk_reset_completion(mut box_val)
+        return
+    }
+    // `Ui.text_edit` releases focus on `Tab`, clicks on the popup, and `Escape` handled outside
+    // `on_input`. While the popup is open, keep focus on the search bar for those events.
+    let mods: u8 = marrow.Input.mods_mask()
+    let typing: bool = was_open && box_val.state.key_focus == KeyFocus.TextInput
+    let tab: bool = typing && mods == 0u8 && marrow.Input.key_just_pressed(marrow.KEY_TAB)
+    let pressed: bool = over && buttons != 0u32
+    if !focused && !refocus {
+        let taken: bool = typing && buttons == 0u32
+        if !escaped && !tab && !pressed && !taken {
+            jhk_reset_completion(mut box_val)
+            return
+        }
+        if taken && !tab {
+            let _: bool = jhk_dismiss_completion(mut box_val)
+        }
+        marrow.Ui.set_focus(jhk_search_widget_focus_id())
+        refocus = true
+    }
+    jhk_update_completion(mut box_val, out_query, marrow.Ui.text_edit_cursor(JHK_SEARCH_WIDGET_ID))
+    if !box_val.completion.open {
+        return
+    }
+    let accept: bool = tab
+    if was_open {
+        if mods == 0u8 && marrow.Input.key_just_pressed(marrow.KEY_DOWN) {
+            let _: CompletionKeyOutcome = SearchCompletionOverlay.on_key(mut box_val.completion, marrow.KEY_DOWN)
+        } else if mods == 0u8 && marrow.Input.key_just_pressed(marrow.KEY_UP) {
+            let _: CompletionKeyOutcome = SearchCompletionOverlay.on_key(mut box_val.completion, marrow.KEY_UP)
+        }
+        if (act.flags & JEI_SDK_ACT_FLAG_SEARCH_SUBMIT) != 0u16 {
+            act.flags = act.flags & (JEI_SDK_ACT_FLAG_SEARCH_SUBMIT ^ 0xFFFFu16)
+            accept = true
+        }
+    }
+    if over {
+        let wheel: f32 = marrow.Input.scroll_delta()
+        if std.f32.is_finite(wheel) && wheel != 0.0f32 {
+            SearchCompletionOverlay.scroll(mut box_val.completion, wheel < 0.0f32)
+        }
+        if act.kind != .SearchAction {
+            act.kind = .None
+        }
+    }
+    let (vw, vh): (f32, f32) = marrow.Ui.viewport()
+    let above_r: marrow.Rect = search_completion_rect(box_val.completion, search_r, true, vw)
+    let below_r: marrow.Rect = search_completion_rect(box_val.completion, search_r, false, vw)
+    let above: bool = above_r.y >= 0.0f32
+        || (std.f32.is_finite(vh) && below_r.y + below_r.h > vh && search_r.y >= vh - (search_r.y + search_r.h))
+    if !accept {
+        box_val.last_completion_rect = if above { above_r } else { below_r }
+        accept = render_search_completion_sdk(th, mut box_val.completion, search_r, above)
+    }
+    if !accept {
+        return
+    }
+    if SearchCompletionOverlay.apply_selected(mut box_val.completion, out_query) is .Some((next, cursor)) {
+        if next.len() <= JEI_SEARCH_MAX_LENGTH.to_u64() {
+            marrow.Ui.text_edit_set_cursor(JHK_SEARCH_WIDGET_ID, cursor)
+            if act.kind == .SearchAction {
+                act.flags = act.flags | JEI_SDK_ACT_FLAG_SEARCH_CHANGED
+            }
+            box_val.completion_query = next.clone()
+            box_val.completion_cursor = cursor
+            out_query = move next
+        }
+    }
+    box_val.last_completion_rect = jhk_empty_rect()
+}
+
 @budget(max_heap_allocs: 0)
 priv fn jhk_clear_hud_rects(mut box_val: JhkLiveBox) {
     box_val.last_hud_vw = 0.0f32
@@ -6137,6 +6325,7 @@ priv fn jhk_clear_hud_rects(mut box_val: JhkLiveBox) {
     box_val.last_hud_vanilla_rect = jhk_empty_rect()
     box_val.last_ov_rect = jhk_empty_rect()
     box_val.last_bm_rect = jhk_empty_rect()
+    jhk_reset_completion(mut box_val)
     box_val.last_hist_rect = jhk_empty_rect()
     box_val.last_edit_rect = jhk_empty_rect()
     box_val.last_modal_rect = jhk_empty_rect()
@@ -6271,6 +6460,9 @@ priv fn jhk_point_in_jei_surface(
         && box_val.last_hud_vanilla_kind == vanilla_kind
         && jhk_rect_eq(box_val.last_hud_vanilla_rect, container_r)
     {
+        if box_val.completion.open && jhk_point_in_rect(box_val.last_completion_rect, mx, my) {
+            return true
+        }
         if jhk_point_in_rect(box_val.last_ov_rect, mx, my) {
             return true
         }
@@ -6412,6 +6604,8 @@ priv fn jhk_try_dismiss_search_on_escape(
             )
         {
             box_val.prev_capture_active = false
+            consumed = true
+        } else if search_visible && search_focused && jhk_dismiss_completion(mut box_val) {
             consumed = true
         } else if search_visible && search_focused {
             consumed = jhk_dismiss_search_focus(mut box_val)
@@ -6595,6 +6789,8 @@ pub fn on_input() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, marr
                         )
                     {
                         box_val.prev_capture_active = false
+                        consumed = true
+                    } else if search_visible && jhk_is_search_focused(box_val) && jhk_dismiss_completion(mut box_val) {
                         consumed = true
                     } else if search_visible && jhk_is_search_focused(box_val) {
                         consumed = jhk_dismiss_search_focus(mut box_val)
@@ -8729,6 +8925,9 @@ priv fn jhk_render_hud_frame(
     if box_val.state.dag_modal.visible {
         md_view.visible = false
     }
+    let comp_active: bool = !box_val.config_screen.open && box_val.completion.open
+    ov_view.completion_open = comp_active
+    ov_view.popup_rect = if comp_active { box_val.last_completion_rect } else { jhk_empty_rect() }
     let hl_slots: Vec<JeiSdkHighlightSlot> = jhk_build_sdk_highlight_slots(box_val.state)
     let out_query: str = box_val.state.state.query.clone()
 
@@ -8816,6 +9015,11 @@ priv fn jhk_render_hud_frame(
     )
     if !search_disabled {
         box_val.state.pending_blur_search = pending_blur
+    }
+    if search_disabled || !ov_view.visible {
+        jhk_reset_completion(mut box_val)
+    } else {
+        jhk_run_search_completion(mut box_val, th, mut act, mut out_query, mut search_refocus_clicked)
     }
     let drag_after: bool = !marrow.drag_payload_is_empty(marrow.Ui.drag_payload())
     let prev_lmb: bool = box_val.ghost_drag_prev_lmb
