@@ -5593,6 +5593,229 @@ test "jei_v2_search_modes_decide_what_a_search_finds" {
     assert !set_search_modes(mut st, JeiSearchModes.prefix_only())
 }
 
+test "jei_v2_search_completion_follows_the_text_cursor" {
+    let b: JhkLiveBox = jhk_fresh_box(1u64)
+    b.state.catalog = jvl_t_modes_state().catalog
+    jhk_update_completion(mut b, "refined", 7u32)
+    assert !b.completion.open
+    jhk_update_completion(mut b, "grid @ref", 9u32)
+    assert b.completion.open && b.completion.kind == .Mod && b.completion.suggestions.len() == 1u64
+
+    // Escape closes the popup, and it stays closed until the text or cursor changes.
+    assert jhk_dismiss_completion(mut b) && !b.completion.open && b.completion_refocus_until > 0u64
+    assert !jhk_dismiss_completion(mut b)
+    jhk_update_completion(mut b, "grid @ref", 9u32)
+    assert !b.completion.open
+
+    // Inside a word there is nothing to complete; before a space there is.
+    jhk_update_completion(mut b, "grid @ref", 7u32)
+    assert !b.completion.open
+    jhk_update_completion(mut b, "@ref grid", 4u32)
+    assert b.completion.open
+    let .Some((next, cursor)) = SearchCompletionOverlay.apply_selected(mut b.completion, "@ref grid") else {
+        assert false
+        return
+    }
+    assert next == "@\"Refined Storage\" grid" && cursor == 18u32
+
+    // Multi-byte UTF-8 prefix before a token and a mid-codepoint cursor stay safe.
+    let utf8_q: str = "\u{00E9} @ref"
+    jhk_update_completion(mut b, utf8_q, 1u32)
+    assert !b.completion.open
+    jhk_update_completion(mut b, utf8_q, utf8_q.len().to_u32())
+    assert b.completion.open && b.completion.suggestions.len() == 1u64
+
+    // An already-typed single suggestion (case-insensitive) closes, and Disabled prefixes offer nothing.
+    jhk_update_completion(mut b, "@minecraft", 10u32)
+    assert !b.completion.open
+    let color: str = b.state.catalog.colors[1u64].clone()
+    let full: str = "^${color}"
+    jhk_update_completion(mut b, full, full.len().to_u32())
+    assert !b.completion.open
+    let _: bool = set_search_modes(mut b.state, jvl_t_modes_all(.Disabled, true))
+    b.state.resource_id_search = .Disabled
+    let prefixes: [str; 5] = ["@", "#", "%", "^", "&"]
+    let i: u64 = 0u64
+    while i < 5u64 {
+        jhk_update_completion(mut b, prefixes[i], 1u32)
+        assert !b.completion.open
+        i += 1u64
+    }
+}
+
+test "jei_v2_escape_closes_the_completion_popup_before_the_search" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let b: JhkLiveBox = jhk_fresh_box(1u64)
+    b.state.catalog = jvl_t_modes_state().catalog
+    b.state.key_focus = KeyFocus.TextInput
+    jhk_update_completion(mut b, "@ref", 4u32)
+    assert b.completion.open
+    let i: u64 = 0u64
+    while i < 2u64 {
+        marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
+        let (used, _): (bool, bool) = provide { marrow.SimHost(sim) } {
+            jhk_try_dismiss_search_on_escape(mut b, i, 0u8, true, true, true, false, true, 0u64, true, KeyFocus.TextInput)
+        }
+        assert used && !b.completion.open
+        assert (b.state.key_focus == KeyFocus.TextInput) == (i == 0u64)
+        marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
+        provide { marrow.SimHost(sim) } {
+            let _: (bool, bool) = jhk_try_dismiss_search_on_escape(mut b, i, 0u8, true, true, true, false, true, 0u64, true, KeyFocus.TextInput)
+        }
+        i += 1u64
+    }
+
+    // Dismissing search focus directly also closes an open popup and clears its cached rect.
+    b.state.key_focus = KeyFocus.TextInput
+    jhk_update_completion(mut b, "@ref", 4u32)
+    b.last_completion_rect = marrow.rect(400.0f32, 200.0f32, 120.0f32, 40.0f32)
+    assert b.completion.open
+    provide { marrow.SimHost(sim) } {
+        assert jhk_dismiss_search_focus(mut b)
+    }
+    assert !b.completion.open && b.last_completion_rect.w == 0.0f32 && b.completion_refocus_until == 0u64
+}
+
+test "jei_v2_search_completion_popup_stays_on_the_screen_and_scrolls" {
+    let ov: SearchCompletionOverlay = SearchCompletionOverlay.new()
+    let bar: marrow.Rect = marrow.rect(560.0f32, 330.0f32, 60.0f32, 20.0f32)
+    assert search_completion_rect(ov, bar, true, 640.0f32).w == 0.0f32
+    let ids: Vec<str> = Vec.new<str>()
+    let i: u64 = 0u64
+    while i < 10u64 {
+        ids.push("a${i}")
+        i += 1u64
+    }
+    let none: Vec<str> = Vec.new<str>()
+    SearchCompletionOverlay.update(mut ov, "&a", 2u32, none.view_of(), none.view_of(), none.view_of(), none.view_of(), none.view_of(), ids.view_of())
+    let r: marrow.Rect = search_completion_rect(ov, bar, true, 640.0f32)
+    assert r.x == 520.0f32 && r.w == 120.0f32 && r.y + r.h == 329.0f32
+    assert search_completion_rect(ov, bar, false, 640.0f32).y == 351.0f32
+    let tiny: marrow.Rect = search_completion_rect(ov, marrow.rect(10.0f32, 200.0f32, 60.0f32, 20.0f32), true, 90.0f32)
+    assert tiny.x == 0.0f32 && tiny.w == 90.0f32
+    let neg_x: marrow.Rect = search_completion_rect(ov, marrow.rect(-10.0f32, 200.0f32, 60.0f32, 20.0f32), true, 640.0f32)
+    assert neg_x.x == 0.0f32 && neg_x.w == 120.0f32
+    assert search_completion_rect(ov, marrow.rect(std.f32.NAN, 0.0f32, 60.0f32, 20.0f32), true, 640.0f32).w == 0.0f32
+
+    SearchCompletionOverlay.scroll(mut ov, false)
+    assert ov.scroll_offset == 0u32
+    i = 0u64
+    while i < 5u64 {
+        SearchCompletionOverlay.scroll(mut ov, true)
+        i += 1u64
+    }
+    assert ov.scroll_offset == 2u32 && ov.selected == 0u32
+}
+
+test "jei_v2_search_completion_setting_survives_a_restart" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let first: JhkLiveBox = jhk_fresh_box(1u64)
+        assert first.config.search_completion
+        first.config.search_completion = false
+        let _: bool = jhk_apply_config_to_state(mut first)
+        let next: JhkLiveBox = jhk_fresh_box(2u64)
+        jhk_load_config_cfg(mut next)
+        assert next.config == first.config && !next.config.search_completion
+
+        let bad: [str; 3] = ["", "2", "abc"]
+        let i: u64 = 0u64
+        while i < 3u64 {
+            marrow.Save.cfg_set("jei.search_completion", bad[i])
+            let b: JhkLiveBox = jhk_fresh_box(3u64)
+            jhk_load_config_cfg(mut b)
+            assert b.config.search_completion
+            i += 1u64
+        }
+    }
+}
+
+test "jei_v2_search_completion_blocks_underlying_scroll_header_and_stale_hits" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let th: kit_vanilla.VanillaTheme = kit_vanilla.VanillaTheme.dark()
+
+    // 1. In Scrolling mode, wheel over popup_rect does not scroll the item list behind it.
+    let ov: JeiSdkOverlayView = JeiSdkOverlayView.new()
+    ov.max_width = 220.0f32
+    ov.items = jsdkt_sample_items(300u64)
+    ov.list.nav_mode = .Scrolling
+    ov.popup_rect = marrow.rect(420.0f32, 200.0f32, 180.0f32, 128.0f32)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        s.pointer_x = 480.0f32
+        s.pointer_y = 260.0f32
+        s.scroll = -1.0f32
+    })
+    let q: str = ""
+    let a_sc: JeiGuiSdkAction = provide { marrow.SimHost(sim) } {
+        render_ingredient_overlay_sdk(th, ov, mut q)
+    }
+    assert a_sc.kind == .None
+    let left_scroll: f32 = std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut s: marrow.SimState| -> f32 {
+        s.scroll
+    })
+    assert left_scroll == -1.0f32
+
+    // 2. In Pagination mode, clicking the `<` / `>` header covered by popup_rect does not flip pages.
+    let ov_p: JeiSdkOverlayView = JeiSdkOverlayView.new()
+    ov_p.max_width = 220.0f32
+    ov_p.max_rows = 3u32
+    ov_p.list.alignment = .BottomRight
+    ov_p.items = jsdkt_sample_items(300u64)
+    ov_p.popup_rect = marrow.rect(414.0f32, 200.0f32, 220.0f32, 128.0f32)
+    jvl_t_clear_frame_all(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        s.pointer_x = 425.0f32
+        s.pointer_y = 255.0f32
+    })
+    marrow.sim_click(sim, "jei.overlay.prev")
+    let a_pg: JeiGuiSdkAction = provide { marrow.SimHost(sim) } {
+        render_ingredient_overlay_sdk(th, ov_p, mut q)
+    }
+    assert a_pg.kind == .None
+    ov_p.popup_rect = jhk_empty_rect()
+    jvl_t_clear_frame_all(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+        s.pointer_x = 425.0f32
+        s.pointer_y = 255.0f32
+    })
+    marrow.sim_click(sim, "jei.overlay.prev")
+    let a_pg_ok: JeiGuiSdkAction = provide { marrow.SimHost(sim) } {
+        render_ingredient_overlay_sdk(th, ov_p, mut q)
+    }
+    assert a_pg_ok.kind == .OverlayPage
+
+    // 3. Cached popup rect blocks clicks outside last_ov_rect at the same viewport, not after resize.
+    provide { marrow.SimHost(sim) } {
+        let b: JhkLiveBox = jhk_fresh_box(1u64)
+        b.state.catalog = jvl_t_modes_state().catalog
+        b.last_hud_vw = 640.0f32
+        b.last_hud_vh = 360.0f32
+        b.last_hud_vanilla_kind = JHK_VANILLA_KIND_NONE
+        b.last_hud_vanilla_rect = jhk_empty_rect()
+        b.last_ov_rect = marrow.rect(540.0f32, 6.0f32, 94.0f32, 348.0f32)
+        jhk_update_completion(mut b, "@ref", 4u32)
+        b.last_completion_rect = marrow.rect(514.0f32, 280.0f32, 120.0f32, 48.0f32)
+        assert jhk_point_in_jei_surface(b, 520.0f32, 300.0f32, 640.0f32, 360.0f32, false, true, false, JHK_VANILLA_KIND_NONE)
+        assert !jhk_point_in_jei_surface(b, 520.0f32, 300.0f32, 800.0f32, 360.0f32, false, true, false, JHK_VANILLA_KIND_NONE)
+
+        // 4. An outside click during the post-Escape refocus window does not steal focus back.
+        assert jhk_dismiss_completion(mut b)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 100.0f32
+            s.pointer_y = 100.0f32
+            s.mouse_buttons = 1u32
+        })
+        let act: JeiGuiSdkAction = JeiGuiSdkAction.none()
+        let out_q: str = "@ref"
+        let refocus: bool = false
+        jhk_run_search_completion(mut b, th, mut act, mut out_q, mut refocus)
+        assert !refocus && b.completion_refocus_until == 0u64 && !b.completion.open
+    }
+}
+
 test "jei_v2_short_mod_names_can_be_turned_off" {
     let st: JeiRuntimeState = jvl_t_modes_state()
     set_search_query(mut st, "@rs")

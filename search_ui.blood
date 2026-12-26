@@ -738,6 +738,51 @@ pub fn SearchCompletionOverlay.apply_selected(
     .Some((out, new_cursor))
 }
 
+/// Scrolls the suggestion list of `ov` by one row while keeping the highlighted suggestion.
+@budget(max_heap_allocs: 0)
+pub fn SearchCompletionOverlay.scroll(mut ov: SearchCompletionOverlay, down: bool) {
+    let total: u64 = ov.suggestions.len()
+    let vis: u64 = if ov.max_visible == 0u32 { 1u64 } else { ov.max_visible.to_u64() }
+    let last: u64 = if total > vis { total - vis } else { 0u64 }
+    let off: u64 = ov.scroll_offset.to_u64()
+    if down {
+        off += 1u64
+    } else if off > 0u64 {
+        off -= 1u64
+    }
+    ov.scroll_offset = (if off > last { last } else { off }).to_u32()
+}
+
+/// Returns the popup rectangle for `ov` above or below `search_rect`, clamped horizontally inside
+/// a viewport of width `vw`. Returns an empty rectangle when closed or `search_rect` is invalid.
+@budget(max_heap_allocs: 0)
+pub fn search_completion_rect(
+    ov: SearchCompletionOverlay,
+    search_rect: marrow.Rect,
+    open_above: bool,
+    vw: f32,
+) -> marrow.Rect {
+    let total: u64 = ov.suggestions.len()
+    let sr: marrow.Rect = kit_vanilla.snap_rect(search_rect)
+    if !ov.open || total == 0u64 || !jcs_rect_finite(search_rect) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
+        return marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
+    }
+    let vis_cap: u64 = if ov.max_visible == 0u32 { 1u64 } else { ov.max_visible.to_u64() }
+    let shown: u64 = if total < vis_cap { total } else { vis_cap }
+    let pop_h: f32 = kit_vanilla.snap_px(shown.to_f32() * SEARCH_COMPLETION_ROW_H + 2.0f32 + JSU_POPUP_PAD * 2.0f32)
+    let want_w: f32 = kit_vanilla.snap_px(jcs_max_f32(sr.w, 120.0f32))
+    let has_vw: bool = std.f32.is_finite(vw) && vw > 0.0f32
+    let pop_w: f32 = if has_vw && want_w > vw { kit_vanilla.snap_px(vw) } else { want_w }
+    let raw_x: f32 = if has_vw && sr.x + pop_w > vw { vw - pop_w } else { sr.x }
+    let pop_x: f32 = jcs_max_f32(0.0f32, raw_x)
+    let pop_y: f32 = if open_above {
+        kit_vanilla.snap_px(sr.y - pop_h - 1.0f32)
+    } else {
+        kit_vanilla.snap_px(sr.y + sr.h + 1.0f32)
+    }
+    marrow.rect(kit_vanilla.snap_px(pop_x), pop_y, pop_w, pop_h)
+}
+
 /// Renders the `SearchCompletionOverlay` popup above (`open_above == true`) or below
 /// `search_rect` on `marrow.UiLayer.Popover` using `kit_vanilla.*_sdk` and `marrow.Ui`.
 ///
@@ -753,21 +798,14 @@ pub fn render_search_completion_sdk(
     if !ov.open || total == 0u64 {
         return false
     }
-    let sr: marrow.Rect = kit_vanilla.snap_rect(search_rect)
-    if !jcs_rect_finite(sr) || !(sr.w > 0.0f32) || !(sr.h > 0.0f32) {
+    let (vw, _): (f32, f32) = marrow.Ui.viewport()
+    let pop_r: marrow.Rect = search_completion_rect(ov, search_rect, open_above, vw)
+    if !(pop_r.w > 0.0f32) {
         return false
     }
     let vis_cap: u64 = if ov.max_visible == 0u32 { 1u64 } else { ov.max_visible.to_u64() }
     let shown: u64 = if total < vis_cap { total } else { vis_cap }
     let list_h: f32 = shown.to_f32() * SEARCH_COMPLETION_ROW_H + 2.0f32
-    let pop_h: f32 = kit_vanilla.snap_px(list_h + JSU_POPUP_PAD * 2.0f32)
-    let pop_w: f32 = kit_vanilla.snap_px(jcs_max_f32(sr.w, 120.0f32))
-    let pop_y: f32 = if open_above {
-        kit_vanilla.snap_px(sr.y - pop_h - 1.0f32)
-    } else {
-        kit_vanilla.snap_px(sr.y + sr.h + 1.0f32)
-    }
-    let pop_r: marrow.Rect = marrow.rect(sr.x, pop_y, pop_w, pop_h)
 
     marrow.Ui.push_layer(marrow.UiLayer.Popover)
     let panel_spr: u32 = if jcs_is_dark(th) { theme.SPR_PANEL_DARK } else { theme.SPR_PANEL_LIGHT }
