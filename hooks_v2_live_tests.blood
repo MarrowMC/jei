@@ -5636,14 +5636,15 @@ test "jei_v2_search_modes_survive_a_restart" {
 
 test "jei_v2_overlay_size_bounds_and_nan_guards" {
     let base: layout.Rect = layout.rect(10.0f32, 6.0f32, 220.0f32, 468.0f32)
-    assert jsdk_limit_overlay_rows(base, 0u32).h == 468.0f32
-    assert jsdk_limit_overlay_rows(base, 1u32).h == 76.0f32
-    assert jsdk_limit_overlay_rows(base, 6u32).h == 166.0f32
-    assert jsdk_limit_overlay_rows(base, 100u32).h == 468.0f32
-    assert jsdk_limit_overlay_rows(base, std.u32.MAX).h == 468.0f32
-    assert jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, 0.0f32), 2u32).h == 0.0f32
-    assert jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, -10.0f32), 2u32).h == -10.0f32
-    let nan_r: layout.Rect = jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, std.f32.NAN), 2u32)
+    assert jsdk_limit_overlay_rows(base, 0u32, true).h == 468.0f32
+    assert jsdk_limit_overlay_rows(base, 1u32, true).h == 76.0f32
+    assert jsdk_limit_overlay_rows(base, 1u32, false).h == 54.0f32
+    assert jsdk_limit_overlay_rows(base, 6u32, true).h == 166.0f32
+    assert jsdk_limit_overlay_rows(base, 100u32, true).h == 468.0f32
+    assert jsdk_limit_overlay_rows(base, std.u32.MAX, true).h == 468.0f32
+    assert jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, 0.0f32), 2u32, true).h == 0.0f32
+    assert jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, -10.0f32), 2u32, true).h == -10.0f32
+    let nan_r: layout.Rect = jsdk_limit_overlay_rows(layout.rect(0.0f32, 0.0f32, 100.0f32, std.f32.NAN), 2u32, true)
     assert !std.f32.is_finite(nan_r.h)
 
     let cfg: JeiConfig = JeiConfig.defaults()
@@ -5681,6 +5682,243 @@ test "jei_v2_overlay_size_bounds_and_nan_guards" {
     cfg.max_rows = 100i32
     assert jhk_overlay_max_rows(cfg) == 0u32
     assert jhk_config_option_get(cfg, 9u64) == JEI_CONFIG_MAX_ROWS_UNLIMITED.to_u32()
+}
+
+priv fn jvl_t_list_layout(opts: JeiListOptions, max_rows: u32, total: u64) -> JsdkOverlayLayout {
+    // Free space beside this panel: x 420..794, y 6..474.
+    let excl: layout.ExclusionSet = layout.ExclusionSet.new()
+    let _: bool = layout.ExclusionSet.push(mut excl, layout.rect(238.0f32, 157.0f32, 176.0f32, 166.0f32))
+    jsdk_overlay_layout(800.0f32, 480.0f32, 220.0f32, 6.0f32, max_rows, opts, excl, total)
+}
+
+priv fn jvl_t_same_layout(a: JsdkOverlayLayout, b: JsdkOverlayLayout) -> bool {
+    jhk_rect_eq(a.panel, b.panel) && a.header == b.header && a.scrollbar == b.scrollbar && a.cols == b.cols
+        && a.rows == b.rows && a.pages == b.pages && a.page_items == b.page_items
+}
+
+test "jei_v2_list_layout_follows_the_options" {
+    // Defaults preserve the existing panel placement and dimensions.
+    let o: JeiListOptions = JeiListOptions.defaults()
+    let base: JsdkOverlayLayout = jvl_t_list_layout(o, 0u32, 1000u64)
+    assert jhk_rect_eq(base.panel, marrow.rect(574.0f32, 6.0f32, 220.0f32, 468.0f32))
+    assert base.header && !base.scrollbar && base.cols == 11u32 && base.rows == 22u32
+    assert base.pages == 5u32 && base.page_items == 242u32
+    assert jsdk_overlay_window(base, 9u32, 1000u64) == (4u32, 968u64, 1000u64)
+    assert jsdk_overlay_window(base, 0u32, 1000u64) == (0u32, 0u64, 242u64)
+
+    // Hiding the header frees vertical space for more rows; AutoHide only hides when all items fit.
+    o.nav_visibility = .Disabled
+    let bare: JsdkOverlayLayout = jvl_t_list_layout(o, 0u32, 1000u64)
+    assert !bare.header && bare.rows == 24u32 && bare.pages == 4u32
+    o.nav_visibility = .AutoHide
+    assert jvl_t_same_layout(jvl_t_list_layout(o, 0u32, 1000u64), base)
+    assert !jvl_t_list_layout(o, 0u32, 264u64).header && jvl_t_list_layout(o, 0u32, 265u64).header
+    assert !jvl_t_list_layout(o, 0u32, 0u64).header
+
+    // Scrolling steps by rows and does not cost a column when free space accommodates the scrollbar.
+    o.nav_mode = .Scrolling
+    o.nav_visibility = .Enabled
+    let sc: JsdkOverlayLayout = jvl_t_list_layout(o, 0u32, 1000u64)
+    assert !sc.header && sc.scrollbar && sc.panel.w == 232.0f32 && sc.cols == 11u32 && sc.rows == 24u32
+    assert sc.pages == 68u32 && sc.page_items == 11u32
+    assert jsdk_overlay_window(sc, 1u32, 1000u64) == (1u32, 11u64, 275u64)
+    assert jsdk_overlay_window(sc, 500u32, 1000u64) == (67u32, 737u64, 1000u64)
+    assert jvl_t_list_layout(o, 0u32, 5u64).pages == 1u32 && jvl_t_list_layout(o, 0u32, 0u64).pages == 0u32
+    o.nav_visibility = .Disabled
+    assert !jvl_t_list_layout(o, 0u32, 1000u64).scrollbar
+    assert jvl_t_list_layout(o, 0u32, 1000u64).pages == 68u32
+
+    // Shrink To Fit only shortens a list that fits on one page.
+    o = JeiListOptions.defaults()
+    o.shrink_to_fit = true
+    assert jvl_t_same_layout(jvl_t_list_layout(o, 0u32, 1000u64), base)
+    assert jvl_t_list_layout(o, 0u32, 12u64).panel.h == 94.0f32 && jvl_t_list_layout(o, 0u32, 12u64).rows == 2u32
+    assert jvl_t_list_layout(o, 0u32, 0u64).panel.h == 76.0f32
+    o.nav_visibility = .AutoHide
+    assert jvl_t_list_layout(o, 0u32, 1u64).panel.h == 54.0f32
+
+    // All nine GridAlignment anchors inside the free space.
+    o = JeiListOptions.defaults()
+    let xs: [f32; 3] = [420.0f32, 497.0f32, 574.0f32]
+    let ys: [f32; 3] = [6.0f32, 157.0f32, 308.0f32]
+    let i: u32 = 0u32
+    while i < 9u32 {
+        o.alignment = GridAlignment.from_u32(i)
+        let r: marrow.Rect = jvl_t_list_layout(o, 6u32, 1000u64).panel
+        assert jhk_rect_eq(r, marrow.rect(xs[(i % 3u32).to_u64()], ys[(i / 3u32).to_u64()], 220.0f32, 166.0f32))
+        i += 1u32
+    }
+
+    // Without a center panel the list stays on the right half; hidden scrollbar reserves no extra width.
+    o.alignment = .TopLeft
+    let none: layout.ExclusionSet = layout.ExclusionSet.new()
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, 220.0f32, 6.0f32, 6u32, o, none, 9u64).panel.x == 400.0f32
+    let sc_dis: JeiListOptions = JeiListOptions { nav_mode: .Scrolling, nav_visibility: .Disabled, alignment: .TopLeft, shrink_to_fit: false }
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, 400.0f32, 6.0f32, 0u32, sc_dis, none, 9u64).panel.x == 394.0f32
+    let sc_auto: JeiListOptions = JeiListOptions { nav_mode: .Scrolling, nav_visibility: .AutoHide, alignment: .TopLeft, shrink_to_fit: false }
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, 400.0f32, 6.0f32, 0u32, sc_auto, none, 9u64).panel.x == 394.0f32
+
+    // Degenerate, NaN, and extreme item-count inputs stay safe without overflow or division by zero.
+    assert jsdk_overlay_layout(40.0f32, 480.0f32, 220.0f32, 6.0f32, 0u32, o, none, 9u64).panel.w == 0.0f32
+    assert jsdk_overlay_layout(std.f32.NAN, 480.0f32, 220.0f32, 6.0f32, 0u32, o, none, 9u64).pages == 0u32
+    assert jsdk_overlay_layout(800.0f32, std.f32.NAN, 220.0f32, 6.0f32, 0u32, o, none, 9u64).panel.w == 0.0f32
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, std.f32.NAN, 6.0f32, 0u32, o, none, 9u64).panel.w == 0.0f32
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, 0.0f32, 6.0f32, 0u32, o, none, 9u64).panel.w == 0.0f32
+    assert jsdk_overlay_layout(800.0f32, 480.0f32, -50.0f32, 6.0f32, 0u32, o, none, 9u64).panel.w == 0.0f32
+    let huge: JsdkOverlayLayout = jvl_t_list_layout(JeiListOptions.defaults(), 0u32, std.u64.MAX)
+    let (hcur, hlo, hhi): (u32, u64, u64) = jsdk_overlay_window(huge, std.u32.MAX, std.u64.MAX)
+    assert hcur == huge.pages - 1u32 && hhi >= hlo && hhi - hlo == 242u64
+}
+
+test "jei_v2_list_options_are_saved_and_the_page_keys_scroll" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    provide { marrow.SimHost(sim) } {
+        let first: JhkLiveBox = jhk_fresh_box(1u64)
+        jhk_load_config_cfg(mut first)
+        assert first.state.list_options == JeiListOptions.defaults()
+        assert jhk_list_options(first.config) == JeiListOptions.defaults()
+
+        first.state.state.page = 3u32
+        first.state.state.scroll_y = 54.0f32
+        first.config.nav_visibility = .AutoHide
+        first.config.alignment = .BottomLeft
+        first.config.shrink_to_fit = true
+        let _: bool = jhk_apply_config_to_state(mut first)
+        assert first.state.state.page == 3u32
+        first.config.nav_mode = .Scrolling
+        let _: bool = jhk_apply_config_to_state(mut first)
+        assert first.state.state.page == 0u32 && first.state.state.scroll_y == 0.0f32
+
+        let next: JhkLiveBox = jhk_fresh_box(2u64)
+        jhk_load_config_cfg(mut next)
+        assert next.config == first.config && next.state.list_options == first.state.list_options
+
+        // One screen of rows at a time, clamping (not wrapping) at both ends and on stale page >= total.
+        next.state.state.visible = true
+        next.last_overlay_total_pages = 69u32
+        next.last_overlay_rows = 23u32
+        assert jhk_step_overlay_page(mut next, true) && next.state.state.page == 23u32
+        assert jhk_step_overlay_page(mut next, true) && next.state.state.page == 46u32
+        assert jhk_step_overlay_page(mut next, true) && next.state.state.page == 68u32
+        assert !jhk_step_overlay_page(mut next, true) && next.state.state.page == 68u32
+        next.state.state.page = 100u32
+        assert !jhk_step_overlay_page(mut next, true) && next.state.state.page == 68u32
+        next.state.state.page = 100u32
+        assert jhk_step_overlay_page(mut next, false) && next.state.state.page == 45u32
+        next.state.state.page = 5u32
+        assert jhk_step_overlay_page(mut next, false) && next.state.state.page == 0u32
+        assert !jhk_step_overlay_page(mut next, false)
+
+        // Damaged values are ignored.
+        let bad: [str; 4] = ["2", "3", "9", "on"]
+        let i: u64 = 0u64
+        while i < 4u64 {
+            marrow.Save.cfg_set(JEI_CFG_LIST_OPTIONS[i], bad[i])
+            i += 1u64
+        }
+        let b: JhkLiveBox = jhk_fresh_box(3u64)
+        jhk_load_config_cfg(mut b)
+        assert b.state.list_options == JeiListOptions.defaults()
+    }
+}
+
+test "jei_v2_scrolling_overlay_yields_wheel_to_config_screen_and_keeps_rect_parity" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_build_vcat_1400(false).view_of())
+    marrow.sim_set_camera_pose(sim, marrow.CameraPose {
+        x: 0.5f64, y: 64.0f64, z: 0.5f64,
+        yaw: 0.0f32, pitch: 0.0f32, partial_tick: 0.0f32,
+        dim: 0i32, pad: 0u64,
+    })
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+        marrow.Save.cfg_set(JEI_CFG_LIST_OPTIONS[0u64], "1")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.viewport_w = 640i32
+            s.viewport_h = 360i32
+            let _ = s.config.insert("ui.mc_container_screen", "1")
+            let _ = s.config.insert("ui.marrow_screen_open", "0")
+        })
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        on_init()
+        on_client_tick()
+
+        // Scrolling over the item list advances by 3 rows when the config screen is closed.
+        jvl_t_clear_frame_all(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 500.0f32
+            s.pointer_y = 180.0f32
+            s.scroll = -1.0f32
+        })
+        on_hud_2d()
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert b.state.state.page == 3u32 && b.last_overlay_rows > 0u32
+            // Open the config screen on Keybinds (36 rows); at 640x360 it overlaps x = 418..536.
+            ConfigScreenState.open_screen(mut b.config_screen)
+            b.config_screen.active_tab = ConfigTab.from_u32(6u32)
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+
+        // Wheel over the overlap scrolls the config screen, not the background item list.
+        jvl_t_clear_frame_all(sim)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.pointer_x = 480.0f32
+            s.pointer_y = 180.0f32
+            s.scroll = -1.0f32
+        })
+        on_hud_2d()
+        let cfg_scrolled: f32 = std.sync.Shared.with_mutex<marrow.SimState, f32>(sim, |mut s: marrow.SimState| -> f32 {
+            s.scroll_offsets.lookup("jei.cfg.scroll") ?? 0.0f32
+        })
+        assert cfg_scrolled > 0.0f32
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert b.state.state.page == 3u32
+            // Reconfigure to BottomLeft + ShrinkToFit + 5 cols with a bookmark and verify rect parity.
+            ConfigScreenState.close_screen(mut b.config_screen)
+            b.config.alignment = .BottomLeft
+            b.config.shrink_to_fit = true
+            b.config.max_cols = 5i32
+            b.state.bookmarks_visible = true
+            b.state.state.bookmarks.keys.push(content.canonical_parse_hash("minecraft:stone"))
+            let _: bool = jhk_apply_config_to_state(mut b)
+            set_search_query(mut b.state, "zzzz_no_such_item")
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+        jvl_t_clear_frame_all(sim)
+        on_hud_2d()
+        let .Some(ov_r) = jvl_t_find_excl_by_id(sim, "jei.overlay.excl") else { assert false; return }
+        let .Some(bm_r) = jvl_t_find_excl_by_id(sim, "jei.bookmark.excl") else { assert false; return }
+        assert ov_r.h == 54.0f32 && ov_r.y + ov_r.h == 354.0f32 && ov_r.x == 418.0f32
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert jhk_rect_eq_nonempty(b.last_ov_rect, ov_r)
+            assert jhk_rect_eq_nonempty(b.last_bm_rect, bm_r)
+            assert b.last_overlay_rows == 1u32
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+
+        // Re-running on_init on an existing live box resets last_overlay_rows.
+        on_init()
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let b: JhkLiveBox = move slot
+            assert b.last_overlay_rows == 0u32
+            jhk_release_live_box(handle, persisted, move b)
+        } else {
+            assert false
+        }
+        on_shutdown()
+    }
 }
 
 test "jei_v2_max_rows_and_columns_size_the_item_list" {

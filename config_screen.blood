@@ -699,7 +699,7 @@ pub fn JeiConfig.defaults() -> JeiConfig {
         search_short_mod_names: true
         search_advanced_tooltips: false
         nav_mode: .Pagination
-        nav_visibility: .AutoHide
+        nav_visibility: .Enabled
         bg_style: .None
         max_rows: JEI_CONFIG_MAX_ROWS_UNLIMITED
         max_cols: JEI_CONFIG_DEFAULT_MAX_COLS

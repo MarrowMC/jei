@@ -135,6 +135,15 @@ pub const JEI_CFG_RESOURCE_ID_SEARCH: str = "jei.resource_id_search"
 /// `marrow.Save` config key storing the ingredient sort order as seven digits (`IngredientSortStage.to_u32`).
 pub const JEI_CFG_SORT_STAGES: str = "jei.sort_stages"
 
+/// `marrow.Save` config keys of the list options on the Lists tab: navigation mode, navigation
+/// visibility, grid alignment, and shrink to fit, each stored as a decimal integer.
+pub const JEI_CFG_LIST_OPTIONS: [str; 4] = [
+    "jei.list_nav_mode",
+    "jei.list_nav_visibility",
+    "jei.list_alignment",
+    "jei.list_shrink_to_fit",
+]
+
 /// `marrow.Save` config key storing persisted `code:mods` chords for the 36 configurable keybinds.
 pub const JEI_CFG_KEYBINDS: str = "jei.keybinds"
 
@@ -994,6 +1003,8 @@ priv struct JhkLiveBox {
     pub has_dag_stock_hash: bool
     /// Cached total page count from the most recent ingredient overlay build.
     pub last_overlay_total_pages: u32
+    /// Number of slot rows shown by the ingredient overlay on the last HUD pass.
+    pub last_overlay_rows: u32
     /// Cached total page count from the most recent recipe modal build.
     pub last_recipe_total_pages: u32
     /// Cached recipes-per-page count from the most recent recipe modal build.
@@ -1236,6 +1247,7 @@ priv fn jhk_fresh_box(gen: u64) -> JhkLiveBox {
         last_dag_stock_hash: 0u64
         has_dag_stock_hash: false
         last_overlay_total_pages: 0u32
+        last_overlay_rows: 0u32
         last_recipe_total_pages: 0u32
         last_recipe_per_page: 1u32
         pending_transfers_extra: Vec.new<net.JeiTransferC2sV2>()
@@ -1514,7 +1526,51 @@ priv fn jhk_decode_sort_stages(raw: str) -> Option<[IngredientSortStage; 7]> {
     .Some(out)
 }
 
+@budget(max_heap_allocs: 0)
+priv fn jhk_list_options(cfg: JeiConfig) -> JeiListOptions {
+    JeiListOptions {
+        nav_mode: cfg.nav_mode,
+        nav_visibility: cfg.nav_visibility,
+        alignment: cfg.alignment,
+        shrink_to_fit: cfg.shrink_to_fit,
+    }
+}
+
+priv fn jhk_save_list_options(cfg: JeiConfig) needs { marrow.Save } {
+    let vals: [u32; 4] = [
+        ListNavMode.to_u32(cfg.nav_mode),
+        NavVisibility.to_u32(cfg.nav_visibility),
+        GridAlignment.to_u32(cfg.alignment),
+        if cfg.shrink_to_fit { 1u32 } else { 0u32 },
+    ]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        marrow.Save.cfg_set(JEI_CFG_LIST_OPTIONS[i], "${vals[i]}")
+        i += 1u64
+    }
+}
+
+/// Reads the options saved by `jhk_save_list_options`. Out-of-range or malformed values are ignored.
+priv fn jhk_load_list_options(mut cfg: JeiConfig) needs { marrow.Save } {
+    let highest: [u32; 4] = [1u32, 2u32, 8u32, 1u32]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        if jhk_parse_dec_u32(marrow.Save.cfg_get(JEI_CFG_LIST_OPTIONS[i], "")) is .Some(v) {
+            if v <= highest[i] {
+                match i {
+                    0u64 => { cfg.nav_mode = ListNavMode.from_u32(v) }
+                    1u64 => { cfg.nav_visibility = NavVisibility.from_u32(v) }
+                    2u64 => { cfg.alignment = GridAlignment.from_u32(v) }
+                    _ => { cfg.shrink_to_fit = v == 1u32 }
+                }
+            }
+        }
+        i += 1u64
+    }
+}
+
 priv fn jhk_save_config_cfg(cfg: JeiConfig) needs { marrow.Save } {
+    jhk_save_list_options(cfg)
     let oi: u64 = 0u64
     while oi < JHK_CONFIG_OPTION_COUNT {
         marrow.Save.cfg_set(JHK_CONFIG_OPTION_KEYS[oi], "${jhk_config_option_get(cfg, oi)}")
@@ -1552,6 +1608,8 @@ priv fn jhk_load_config_cfg(mut box_val: JhkLiveBox) needs { marrow.Save } {
     box_val.state.state.right_max_w = jhk_overlay_width(box_val.config)
     box_val.sort_bookmarks_first = box_val.config.recipe_sort_bookmarks
     box_val.sort_craftable_first = box_val.config.recipe_sort_craftable
+    jhk_load_list_options(mut box_val.config)
+    box_val.state.list_options = jhk_list_options(box_val.config)
     let gm: str = marrow.Save.cfg_get(JEI_CFG_GIVE_MODE, "")
     if gm == "0" || gm == "inventory" {
         box_val.config.give_mode = .Inventory
@@ -4668,6 +4726,20 @@ priv fn jhk_step_overlay_page(mut box_val: JhkLiveBox, forward: bool) -> bool {
     if total <= 1u32 {
         return false
     }
+    if box_val.state.list_options.nav_mode == .Scrolling {
+        // Step one screen of rows without wrapping at either end.
+        let cur_s: u32 = if box_val.state.state.page >= total { total - 1u32 } else { box_val.state.state.page }
+        let step: u32 = if box_val.last_overlay_rows > 1u32 { box_val.last_overlay_rows } else { 1u32 }
+        let next: u32 = if forward {
+            if total - 1u32 - cur_s > step { cur_s + step } else { total - 1u32 }
+        } else if cur_s > step {
+            cur_s - step
+        } else {
+            0u32
+        }
+        box_val.state.state.page = next
+        return next != cur_s
+    }
     let cur: u32 = box_val.state.state.page % total
     box_val.state.state.page = if forward {
         (cur + 1u32) % total
@@ -4715,6 +4787,12 @@ priv fn jhk_apply_config_to_state(mut box_val: JhkLiveBox) -> bool needs { marro
     box_val.state.state.right_max_w = jhk_overlay_width(box_val.config)
     box_val.sort_bookmarks_first = box_val.config.recipe_sort_bookmarks
     box_val.sort_craftable_first = box_val.config.recipe_sort_craftable
+    if box_val.state.list_options.nav_mode != box_val.config.nav_mode {
+        // A page index does not correspond to a first-row index when switching modes.
+        box_val.state.state.page = 0u32
+        box_val.state.state.scroll_y = 0.0f32
+    }
+    box_val.state.list_options = jhk_list_options(box_val.config)
     box_val.lookup_history.enabled = box_val.config.lookup_history_enabled
     box_val.lookup_history.max_rows = jhk_clamp_history_rows(box_val.config.lookup_history_rows)
     box_val.lookup_history.side = box_val.config.lookup_history_side
@@ -5356,13 +5434,6 @@ pub fn jei_hooks_try_ghost_drop(
     }
 }
 
-priv fn jhk_fit_count(avail: f32, step: f32) -> u32 {
-    if !(avail > 0.0f32) || !(step > 0.0f32) {
-        return 0u32
-    }
-    let n: f32 = std.f32.floor(avail / step)
-    if !(n > 0.0f32) { 0u32 } else { n.to_u32() }
-}
 
 priv fn jhk_catalog_max_stack(cat: JeiCatalog, key: u64, meta_id: u32) -> u8 {
     if key == 0u64 {
@@ -5846,6 +5917,7 @@ pub fn on_init() needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } 
             box_val.has_bookmark_stock_hash = false
             box_val.has_dag_stock_hash = false
             box_val.last_overlay_total_pages = 0u32
+            box_val.last_overlay_rows = 0u32
             box_val.last_recipe_total_pages = 0u32
             box_val.last_recipe_per_page = 1u32
             box_val.pending_transfers_extra.clear()
@@ -6250,11 +6322,17 @@ priv fn jhk_point_in_jei_surface(
             let _: bool = layout.ExclusionSet.push(mut excl, layout.rect(bm_r.x, bm_r.y, bm_r.w, bm_r.h))
         }
     }
-    let ov_r: marrow.Rect = jsdk_rect_from_layout(jsdk_limit_overlay_rows(
-        layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), max_w, margin, excl),
+    let ov_r: marrow.Rect = jsdk_overlay_layout(
+        vw,
+        vh,
+        max_w,
+        margin,
         jhk_overlay_max_rows(box_val.config),
-    ))
-    if ov_r.w >= 50.0f32 && ov_r.h >= 54.0f32 && jhk_point_in_rect(ov_r, mx, my) {
+        box_val.state.list_options,
+        excl,
+        box_val.state.visible_rows.len(),
+    ).panel
+    if ov_r.w > 0.0f32 && jhk_point_in_rect(ov_r, mx, my) {
         return true
     }
     if !bm_vis && !show_hist {
@@ -7267,39 +7345,19 @@ priv fn jhk_build_sdk_overlay_view(
     view.edit_mode = st.edit_mode
     view.cheat_mode = jh_cheat_enabled(st)
     view.wrap_pages = true
-
-    let carved: layout.Rect = jsdk_limit_overlay_rows(
-        layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), view.max_width, view.margin, excl),
-        view.max_rows,
-    )
-    let panel: marrow.Rect = jsdk_rect_from_layout(carved)
-    let inset: f32 = JEI_GRID_BORDER_PADDING.to_f32()
-    let bar_h: f32 = JEI_GRID_NAV_HEIGHT.to_f32()
-    let gap: f32 = JEI_OVERLAY_INNER_PADDING.to_f32()
-    let well_pad: f32 = JEI_GRID_INNER_PADDING.to_f32()
-    let iw: f32 = jsdk_max_f32(panel.w - inset * 2.0f32, 0.0f32)
-    let ih: f32 = jsdk_max_f32(panel.h - inset * 2.0f32, 0.0f32)
-    let grid_h: f32 = jsdk_max_f32(ih - bar_h * 2.0f32 - gap * 2.0f32, 0.0f32)
-    let cols: u32 = jhk_fit_count(iw - well_pad * 2.0f32, kit_vanilla.SLOT_SIZE)
-    let rows: u32 = jhk_fit_count(grid_h - well_pad * 2.0f32, kit_vanilla.SLOT_SIZE)
-    let page_size: u32 = cols * rows
+    view.list = st.list_options
 
     let total: u64 = st.visible_rows.len()
     view.total_items = total
-    let total_pages: u32 = if page_size > 0u32 { storage.page_count(total, page_size) } else { 0u32 }
-    let cur_page: u32 = if total_pages == 0u32 {
-        0u32
-    } else if st.state.page >= total_pages {
-        total_pages - 1u32
-    } else {
-        st.state.page
-    }
+    let l: JsdkOverlayLayout = jsdk_overlay_layout(
+        vw, vh, view.max_width, view.margin, max_rows, view.list, excl, total,
+    )
+    let total_pages: u32 = l.pages
+    let (cur_page, lo, hi): (u32, u64, u64) = jsdk_overlay_window(l, st.state.page, total)
     view.page = cur_page
-    if !view.visible || page_size == 0u32 || total == 0u64 {
+    if !view.visible || total_pages == 0u32 {
         return (move view, total_pages)
     }
-
-    let (lo, hi): (u64, u64) = storage.paginate_range(total, cur_page, page_size)
     view.items_offset = lo
     if hi <= lo {
         return (move view, total_pages)
@@ -8611,12 +8669,13 @@ priv fn jhk_render_hud_frame(
     let rec_ov_rect: marrow.Rect = if ov_view.visible {
         let ov_mw: f32 = jsdk_pos_or(ov_view.max_width, 176.0f32)
         let ov_mg: f32 = jsdk_nonneg_or(ov_view.margin, 6.0f32)
-        let ov_r: marrow.Rect = jsdk_rect_from_layout(jsdk_limit_overlay_rows(
-            layout.carve_right_panel(layout.rect(0.0f32, 0.0f32, vw, vh), ov_mw, ov_mg, ov_base_excl),
-            ov_view.max_rows,
-        ))
-        if ov_r.w >= 50.0f32 && ov_r.h >= 54.0f32 { ov_r } else { jhk_empty_rect() }
+        let ov_l: JsdkOverlayLayout = jsdk_overlay_layout(
+            vw, vh, ov_mw, ov_mg, ov_view.max_rows, ov_view.list, ov_base_excl, ov_view.total_items,
+        )
+        box_val.last_overlay_rows = ov_l.rows
+        ov_l.panel
     } else {
+        box_val.last_overlay_rows = 0u32
         jhk_empty_rect()
     }
     box_val.last_hud_vw = vw
@@ -8747,6 +8806,7 @@ priv fn jhk_render_hud_frame(
         mut pending_blur,
         search_disabled,
         mut search_refocus_clicked,
+        mut box_val.state.state.scroll_y,
         box_val.config.bg_style,
     )
     if !search_disabled {

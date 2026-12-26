@@ -171,6 +171,8 @@ pub struct JeiRuntimeState {
     pub sort_stages: [IngredientSortStage; 7]
     /// Catalog indices in the order of `sort_stages`. Empty when that is the order of `catalog` itself.
     pub sort_order: Vec<u32>
+    /// Placement and navigation options for the ingredient list.
+    pub list_options: JeiListOptions = JeiListOptions.defaults()
 }
 
 /// Creates a new `JeiRuntimeState` with built-in recipe categories, empty indices, hidden modals,
@@ -242,6 +244,7 @@ pub fn JeiRuntimeState.new() -> JeiRuntimeState {
         resource_id_search: SearchPrefixMode.Enabled
         sort_stages: JEI_DEFAULT_SORT_STAGES
         sort_order: Vec.new<u32>()
+        list_options: JeiListOptions.defaults()
     }
 }
 

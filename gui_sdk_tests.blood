@@ -1301,9 +1301,10 @@ test "jsdkt_transparent_overlay_modal_veils_text_contrast_and_sprite_keys" {
     let q_bg: str = ""
     let blur_bg: bool = false
     let refoc_bg: bool = false
+    let scroll_bg: f32 = 0.0f32
     let _: JeiGuiSdkAction = provide { marrow.SimHost(s) } {
         provide { JsdktNoSpriteUi(s) } {
-            jsdk_render_hud_inner(th_light, ov, bm, mv_off, empty_hl, mut q_bg, mut blur_bg, false, mut refoc_bg, GridBgStyle.Background)
+            jsdk_render_hud_inner(th_light, ov, bm, mv_off, empty_hl, mut q_bg, mut blur_bg, false, mut refoc_bg, mut scroll_bg, GridBgStyle.Background)
         }
     }
     let bg_page_ok: bool = std.sync.Shared.with_mutex<marrow.SimState, bool>(s, |mut st: marrow.SimState| -> bool {
