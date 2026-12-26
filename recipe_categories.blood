@@ -1897,6 +1897,28 @@ priv fn jcat_kind_of(catalog: JeiCatalog, catalog_keys: [content.CanonicalKey], 
     }
 }
 
+/// Names the generic category `type_hash` after the block or item with the same id, and makes that its
+/// catalyst and tab icon. A category that already has an icon keeps its title.
+priv fn jcat_name_after_machine(
+    mut reg: RecipeCategoryRegistry,
+    catalog: JeiCatalog,
+    catalog_keys: [content.CanonicalKey],
+    type_hash: u64,
+) {
+    let .Some(ci) = jcat_find_linear(reg, type_hash) else { return }
+    let cu: u64 = ci.to_u64()
+    if !reg.layouts[cu].is_generic || reg.layouts[cu].icon_key != 0u64 { return }
+    let .Some(mi) = JeiCatalog.find_by_key(catalog, type_hash) else { return }
+    let kind: u8 = jcat_kind_of(catalog, catalog_keys, type_hash)
+    if kind != content.RES_KIND_ITEM && kind != content.RES_KIND_BLOCK { return }
+    if !RecipeCategoryRegistry.add_catalyst(mut reg, type_hash, type_hash) { return }
+    let name: str = catalog.entries[mi.to_u64()].name.clone()
+    if name.len() > 0u64 {
+        reg.specs[cu].short_label = jcat_short_from_title(name)
+        reg.specs[cu].title = move name
+    }
+}
+
 /// Scans every recipe in a validated `craft.MrcpView` (`MRC2`) section and auto-registers a
 /// generic fallback category for every unknown `cat_hash`. Returns the count created.
 pub fn RecipeCategoryRegistry.register_from_mrcp(
@@ -1976,6 +1998,7 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
                     has_chance: has_chance
                 },
             )
+            jcat_name_after_machine(mut reg, catalog, catalog_keys, th)
             if is_new {
                 created += 1u32
             }
