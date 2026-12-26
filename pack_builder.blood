@@ -51,7 +51,7 @@ pub const JEI_MCNT_KEYBIND_COUNT: u32 = 40u32
 pub const JEI_MOD_SIDE: u8 = 2u8
 
 /// Engine capability bitmask matching `mods/jei/marrow.blood`:
-/// `Render | WorldRead | WorldWrite | Input | Hud | Assets | Net`.
+/// `Render | WorldRead | WorldWrite | Input | MenuWrite | Hud | Assets | Net`.
 pub const JEI_MOD_CAPS_MASK: u64 =
     (1u64 << 0u64)
         | (1u64 << 1u64)
@@ -60,6 +60,7 @@ pub const JEI_MOD_CAPS_MASK: u64 =
         | (1u64 << 4u64)
         | (1u64 << 5u64)
         | (1u64 << 6u64)
+        | (1u64 << 11u64)
 
 /// Hook subscription bitmask matching `mods/jei/marrow.blood`:
 /// `Init | Shutdown | ClientTick | Hud2d | Input | NetC2s | NetS2c | WorldLoad | WorldSave | WorldRenderInstanced`.
