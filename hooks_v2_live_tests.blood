@@ -1572,9 +1572,23 @@ priv layer JvlCharForwardUi(
     uctx: std.sync.Shared<std.sync.Mutex<ui.UiContext>>,
 ): marrow.Ui needs { marrow.Ui } {
     fn text_edit(id: str, val: str, placeholder: str, max_bytes: u32, r: marrow.Rect, opts: u8) -> marrow.InputResult {
+        // `draw_text_field` below types the characters. Since Marrow v0.3.16 `SimHost` types them too, so
+        // hide them from it during this call.
+        let held: Vec<u32> = Vec.new<u32>()
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            for i in 0u64..st.typed_chars.len() {
+                held.push(st.typed_chars[i])
+            }
+            st.typed_chars.clear()
+        })
         let base: marrow.InputResult = provide { marrow.SimHost(s) } {
             marrow.Ui.text_edit(id, val, placeholder, max_bytes, r, opts)
         }
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            for i in 0u64..held.len() {
+                st.typed_chars.push(held[i])
+            }
+        })
         let read_only: bool = (opts & marrow.EDIT_FLAG_READ_ONLY) != 0u8
         if read_only || !base.focused {
             std.sync.Shared.with_mutex<ui.UiContext, ()>(uctx, |mut ctx: ui.UiContext| {
