@@ -1071,6 +1071,7 @@ priv fn jvl_t_tap_ctrl_o(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) 
     })
     marrow.sim_set_key(sim, marrow.KEY_O, true)
     on_client_tick()
+    marrow.sim_advance_frame(sim)
     marrow.sim_set_key(sim, marrow.KEY_O, false)
     on_client_tick()
     std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
@@ -1722,6 +1723,7 @@ test "jvl_t_sdk_search_single_typing_tick_and_hud" {
         // Escape blurs search focus and stays blurred across subsequent HUD frames and ticks without clicking.
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
         on_input()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_input()
         assert !jei_load_live_snapshot().search_focused
@@ -1864,6 +1866,7 @@ test "jvl_t_search_focus_dismissed_when_screen_closes_and_reopens" {
         })
         marrow.sim_set_key(sim, marrow.KEY_F, true)
         on_client_tick()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_F, false)
         on_client_tick()
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -1936,6 +1939,15 @@ priv layer JvlQualifiedFocusUi(
     ..
 }
 
+// `sim_advance_frame` drops the pending `Ui.set_focus` id; the game keeps a focused field across frames.
+priv fn jvl_t_next_frame_keeping_focus(sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>>) {
+    let focused: u64 = marrow.sim_ui_focused_id(sim)
+    marrow.sim_advance_frame(sim)
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
+        st.ui_focused_id = focused
+    })
+}
+
 test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
     defer marrow.sim_close(move sim)
@@ -1974,6 +1986,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             on_client_tick()
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -2000,6 +2013,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             // 2. Escape blur clears both SimHost focus and UiContext.focused_id.
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
             on_input()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
             on_input()
             assert !jei_load_live_snapshot().search_focused
@@ -2016,6 +2030,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             on_client_tick()
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -2034,6 +2049,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             on_client_tick()
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -2050,6 +2066,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             on_client_tick()
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
@@ -2066,6 +2083,7 @@ test "jvl_t_sdk_set_focus_promotion_dismissal_and_foreign_isolation" {
             assert marrow.sim_ui_focused_id(sim) == foreign_focus
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
             on_input()
+            jvl_t_next_frame_keeping_focus(sim)
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
             on_input()
             assert marrow.sim_ui_focused_id(sim) == foreign_focus
@@ -2455,6 +2473,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         marrow.sim_set_key(sim, marrow.KEY_E, true)
         on_input()
         assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_E, false)
         on_input()
 
@@ -2462,6 +2481,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         marrow.sim_set_key(sim, marrow.KEY_R, true)
         on_input()
         assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_R, false)
         on_input()
 
@@ -2499,6 +2519,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
             marrow.sim_set_key(sim, hotkeys[hi], true)
             on_input()
             assert marrow.sim_event_cancelled(sim)
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, hotkeys[hi], false)
             on_input()
             hi += 1u64
@@ -2530,6 +2551,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         on_input()
         assert marrow.sim_event_cancelled(sim)
         on_client_tick()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_F, false)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.key_mods = 0u8 })
         on_client_tick()
@@ -2544,6 +2566,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         on_input()
         assert marrow.sim_event_cancelled(sim)
         marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_E, false)
         on_input()
         assert !marrow.sim_event_cancelled(sim)
@@ -2555,6 +2578,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         marrow.sim_set_key(sim, 291u32, true)
         on_input()
         assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, 291u32, false)
 
         // Blur search with Escape, then verify recipe modal blocks KEY_E and dim-veil clicks.
@@ -2567,6 +2591,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         jhk_inspect_set_hovered_key(k_planks)
         marrow.sim_set_key(sim, marrow.KEY_R, true)
         on_client_tick()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_R, false)
         on_client_tick()
         assert jhk_inspect_hw_counts().modal_open
@@ -2575,6 +2600,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         marrow.sim_set_key(sim, marrow.KEY_E, true)
         on_input()
         assert marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_E, false)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
             s.pointer_x = 12.0f32
@@ -2609,6 +2635,7 @@ test "JEI keeps clicks and keys meant for it from the crafting screen behind it 
         marrow.sim_set_key(sim, marrow.KEY_A, true)
         on_input()
         assert !marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_A, false)
 
         // Suppressed HUD (ui.mc_pause_screen = 1) never cancels KEY_E or LMB.
@@ -3163,6 +3190,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3214,6 +3242,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3251,6 +3280,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3301,6 +3331,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3337,6 +3368,7 @@ test "jei_v2_escape_blurs_search_across_tick_and_hud_and_rejoin_shows_mod_screen
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3737,6 +3769,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3766,6 +3799,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             jvl_t_clear_frame_all(sim)
             on_hud_2d()
             assert jei_load_live_snapshot().search_query == "oa"
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, false)
             on_client_tick()
             assert jei_load_live_snapshot().search_query == "oa"
@@ -3779,6 +3813,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             })
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3789,6 +3824,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
 
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             on_client_tick()
             assert jei_hot_box_snapshot().bookmark_count == 0u32
@@ -3808,6 +3844,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             marrow.sim_set_key(sim, marrow.KEY_E, true)
             on_input()
             assert !marrow.sim_event_cancelled(sim)
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_E, false)
             on_input()
 
@@ -3821,6 +3858,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             jhk_inspect_set_hovered_key(k_planks)
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             on_client_tick()
             assert jei_hot_box_snapshot().bookmark_count == 1u32
@@ -3832,6 +3870,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -3842,6 +3881,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             jhk_inspect_set_search_query("oa")
             marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_BACKSPACE, false)
             on_client_tick()
             assert jei_load_live_snapshot().search_query == "o"
@@ -3851,6 +3891,7 @@ test "jei_v2_264_sdk_search_owned_no_double_backspace_or_ctrl_a" {
             })
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -4581,6 +4622,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
                 })
                 marrow.sim_set_key(sim, marrow.KEY_F, true)
                 on_client_tick()
+                marrow.sim_advance_frame(sim)
                 marrow.sim_set_key(sim, marrow.KEY_F, false)
                 std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                     st.key_mods = 0u8
@@ -4605,6 +4647,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -4626,6 +4669,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -4651,6 +4695,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
                 jvl_t_clear_frame_all(sim)
                 on_hud_2d()
                 assert jei_load_live_snapshot().search_query == after_qs[ni]
+                marrow.sim_advance_frame(sim)
                 marrow.sim_set_key(sim, nav_keys[ni], false)
                 on_client_tick()
                 ni += 1u64
@@ -4663,6 +4708,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
             })
             marrow.sim_set_key(sim, marrow.KEY_UP, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_UP, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -4686,6 +4732,7 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
             })
             marrow.sim_set_key(sim, marrow.KEY_F, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_F, false)
             std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut st: marrow.SimState| {
                 st.key_mods = 0u8
@@ -4697,18 +4744,21 @@ test "jei_v2_264_sdk_search_history_up_down_and_ctrl_f" {
 
             marrow.sim_set_key(sim, marrow.KEY_UP, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_UP, false)
             on_client_tick()
             assert jei_load_live_snapshot().search_query == "iron"
 
             marrow.sim_set_key(sim, marrow.KEY_UP, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_UP, false)
             on_client_tick()
             assert jei_load_live_snapshot().search_query == "oak"
 
             marrow.sim_set_key(sim, marrow.KEY_DOWN, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_DOWN, false)
             on_client_tick()
             assert jei_load_live_snapshot().search_query == "iron"
@@ -4745,6 +4795,7 @@ priv fn jvl_t_press_key(
     on_input()
     let kept: bool = marrow.sim_event_cancelled(sim)
     on_client_tick()
+    marrow.sim_advance_frame(sim)
     marrow.sim_set_key(sim, code, false)
     on_input()
     on_client_tick()

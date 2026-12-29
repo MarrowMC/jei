@@ -324,12 +324,14 @@ test "jei_hot_box_tests" {
             // Press Escape to blur search, then press A to bookmark k_iron in RAM without save_blob.
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
             on_input()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
             on_input()
             assert !jei_load_live_snapshot().search_focused
 
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             on_client_tick()
             assert marrow.Save.cfg_get(JHB_T_HANDLE_KEY, "") == h1_hex
@@ -383,6 +385,7 @@ test "jei_hot_box_tests" {
             jhk_inspect_set_hovered_key(k_iron)
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             on_client_tick()
             assert jei_hot_box_snapshot().bookmark_count == 0u32
@@ -429,6 +432,7 @@ test "jei_hot_box_tests" {
             assert jei_save_live_snapshot(pre_shut)
             marrow.sim_set_key(sim, marrow.KEY_A, true)
             on_client_tick()
+            marrow.sim_advance_frame(sim)
             marrow.sim_set_key(sim, marrow.KEY_A, false)
             on_client_tick()
             assert jei_hot_box_snapshot().bookmark_count == 0u32

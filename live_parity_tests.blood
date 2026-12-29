@@ -29,6 +29,7 @@ priv fn jlp_t_tap_key(
         on_input()
     }
     on_client_tick()
+    marrow.sim_advance_frame(sim)
     marrow.sim_set_key(sim, code, false)
     if code == marrow.KEY_ESCAPE {
         on_input()
@@ -1467,6 +1468,7 @@ test "jlp_t_escape_input_hook_tap_cancel_and_order" {
         marrow.sim_set_event_cancelled(sim, false)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
         on_client_tick()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_client_tick()
         assert !jei_load_live_snapshot().search_focused
@@ -1526,6 +1528,7 @@ test "jlp_t_escape_input_hook_tap_cancel_and_order" {
         assert marrow.sim_event_cancelled(sim)
 
         marrow.sim_set_event_cancelled(sim, false)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_input()
         assert jhk_inspect_hw_counts().modal_open
@@ -1539,6 +1542,7 @@ test "jlp_t_escape_input_hook_tap_cancel_and_order" {
         on_input()
         assert !jhk_inspect_hw_counts().modal_open
         assert marrow.sim_event_cancelled(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_input()
         on_client_tick()
@@ -2065,11 +2069,13 @@ test "jlp_t_cheat_config_rebound_key_click_toggles_once_per_press" {
         assert !jhk_inspect_hw_counts().edit_mode
 
         // Releasing V clears the consumed flag so the next press toggles cheat mode off.
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_V, false)
         on_client_tick()
         marrow.sim_set_key(sim, marrow.KEY_V, true)
         on_client_tick()
         assert !jhk_inspect_live_hydration().cheat_mode
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_V, false)
         on_client_tick()
 
@@ -2097,6 +2103,7 @@ test "jlp_t_cheat_config_rebound_key_click_toggles_once_per_press" {
 
         // Releasing V observed in HUD alone also resets the consumed flag.
         jvl_t_clear_frame_all(sim)
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_V, false)
         on_hud_2d()
         jvl_t_clear_frame_all(sim)
@@ -2105,6 +2112,7 @@ test "jlp_t_cheat_config_rebound_key_click_toggles_once_per_press" {
         marrow.sim_click(sim, "jei.overlay.config")
         on_hud_2d()
         assert !jhk_inspect_live_hydration().cheat_mode
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_V, false)
         on_client_tick()
 
@@ -2124,6 +2132,7 @@ test "jlp_t_cheat_config_rebound_key_click_toggles_once_per_press" {
         assert jhk_inspect_live_hydration().cheat_mode
         assert !jhk_inspect_hw_counts().edit_mode
         assert !jhk_inspect_hw_counts().config_open
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_V, false)
         jlp_t_set_mods(sim, 0u8)
         on_client_tick()
