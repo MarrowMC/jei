@@ -1142,11 +1142,13 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         assert hidden_draws == 0u64
 
         // Release and press Ctrl+O again to restore overlay visibility.
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_O, false)
         on_client_tick()
         marrow.sim_set_key(sim, marrow.KEY_O, true)
         on_client_tick()
         assert jei_load_live_snapshot().visible
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_O, false)
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
             s.key_mods = 0u8
@@ -1160,12 +1162,14 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         let s_ov: JeiLiveSnapshot = jei_load_live_snapshot()
         assert s_ov.spawn_overlay
         assert s_ov.chunk_overlay == ChunkOverlayMode.Corners
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_F7, false)
         marrow.sim_set_key(sim, marrow.KEY_F9, false)
         on_client_tick()
         marrow.sim_set_key(sim, marrow.KEY_F9, true)
         on_client_tick()
         assert jei_load_live_snapshot().chunk_overlay == ChunkOverlayMode.FullGrid
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_F9, false)
         on_client_tick()
 
@@ -1189,6 +1193,7 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         assert jei_save_live_snapshot(sb)
         marrow.sim_set_key(sim, marrow.KEY_A, true)
         on_client_tick()
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_A, false)
         on_client_tick()
 
@@ -1228,12 +1233,14 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         let se1: JeiLiveSnapshot = jei_load_live_snapshot()
         assert !se1.search_focused
         assert se1.active_category_hash == 0x7777u64
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_input()
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, true)
         on_input()
         assert jei_load_live_snapshot().active_category_hash == 0u64
         assert !jei_load_live_snapshot().search_focused
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_ESCAPE, false)
         on_input()
 
@@ -1580,6 +1587,7 @@ test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
         assert jei_hot_box_snapshot().bookmark_count == 0u32
 
         // Release all keys while visible.
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_A, false)
         marrow.sim_set_key(sim, marrow.KEY_R, false)
         marrow.sim_set_key(sim, marrow.KEY_U, false)
@@ -1598,6 +1606,7 @@ test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
         std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
             let _ = s.config.insert("hud.hidden", "1")
         })
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_A, false)
         on_client_tick()
         let sr: JeiLiveSnapshot = jei_load_live_snapshot()
@@ -1615,6 +1624,7 @@ test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
         marrow.sim_set_key(sim, marrow.KEY_A, true)
         on_client_tick()
         assert jei_hot_box_snapshot().bookmark_count == 0u32
+        marrow.sim_advance_frame(sim)
         marrow.sim_set_key(sim, marrow.KEY_A, false)
         on_client_tick()
 
