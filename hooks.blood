@@ -7876,6 +7876,12 @@ priv fn jhk_build_sdk_card(
     card.process_ticks = def.duration_ticks
     card.energy_cost = def.energy_cost
     card.energy_cap = if def.energy_cost > 0i64 && has_ebar { def.energy_cost } else { 0i64 }
+    card.energy_per_tick = if def.energy_cost > 0i64 && def.duration_ticks > 0u32 {
+        let rate: i64 = def.energy_cost / def.duration_ticks.to_i64()
+        if rate > 0i64 { rate } else { 0i64 }
+    } else {
+        0i64
+    }
     card.experience_x1000 = meta.experience_x1000
     if sdk_lay == .Anvil {
         card.anvil_cost_levels = meta.experience_x1000 / 1000u32
@@ -8032,10 +8038,12 @@ priv fn jhk_build_sdk_card(
         oi += 1u64
     }
 
+    // Energy, time and XP are rendered from the card fields; build only the extra badges here
+    // so the SDK card does not show duplicate FE/time badges.
     let badges: RecipeBadges = build_recipe_badges(
-        def.energy_cost,
-        def.duration_ticks,
-        meta.experience_x1000,
+        0i64,
+        0u32,
+        0u32,
         all_ins.view_of(),
         in_kinds.view_of(),
         all_outs.view_of(),

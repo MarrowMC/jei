@@ -2915,10 +2915,30 @@ priv fn jsdk_default_category_title(cat: JeiGuiCategory) -> str {
 
 priv fn jsdk_card_badge_lines(card: JeiSdkRecipeCard) -> u32 {
     let items: u32 = card.badges.len().to_u32()
-    if card.energy_per_tick > 0i64 || card.energy_cost > 0i64 { items += 1u32 }
+    if card.energy_per_tick > 0i64 && card.energy_cost > 0i64 {
+        items += 2u32
+    } else if card.energy_per_tick > 0i64 || card.energy_cost > 0i64 {
+        items += 1u32
+    }
     if card.process_ticks > 0u32 && jsdk_resolve_layout(card) == .GenericMachine { items += 1u32 }
     if card.experience_x1000 > 0u32 && jsdk_resolve_layout(card) == .GenericMachine { items += 1u32 }
     if items == 0u32 { 0u32 } else if items <= 2u32 { 1u32 } else { 2u32 }
+}
+
+/// Looping progress fraction for machine arrows, staggered by card index so a page of
+/// recipes does not animate in lockstep.
+priv fn jsdk_animated_progress(tick: u64, card_idx: u32) -> f32 {
+    let period: u64 = 40u64
+    let phase: u64 = (tick + card_idx.to_u64() * 7u64) % period
+    let p: f32 = phase.to_f32() / period.to_f32()
+    if p < 0.02f32 { 0.02f32 } else { p }
+}
+
+/// Looping burn-flame fraction for cooking recipe cards.
+priv fn jsdk_animated_burn(tick: u64, card_idx: u32) -> f32 {
+    let period: u64 = 36u64
+    let phase: u64 = (tick + card_idx.to_u64() * 11u64) % period
+    0.12f32 + 0.88f32 * (phase.to_f32() / period.to_f32())
 }
 
 priv fn jsdk_card_canvas_size(card: JeiSdkRecipeCard) -> (f32, f32) {
@@ -2952,6 +2972,7 @@ priv fn jsdk_sense_recipe_arrow(
     id: str,
     progress01: f32,
     r: marrow.Rect,
+    recipe_label: str,
     mut tt: JsdkPendingTooltip,
 ) -> bool needs { marrow.Ui } {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
@@ -2965,6 +2986,9 @@ priv fn jsdk_sense_recipe_arrow(
         tt.title = "Show Recipes"
         tt.mod_name = ""
         tt.lines.clear()
+        if recipe_label.len() > 0u64 {
+            tt.lines.push("Recipe: ${recipe_label}")
+        }
     }
     inter.clicked
 }
@@ -2978,6 +3002,7 @@ priv fn jsdk_draw_screen_blits_sdk(
     burn01: f32,
     tick: u64,
     shapeless: bool,
+    recipe_label: str,
     mut tt: JsdkPendingTooltip,
 ) -> bool needs { marrow.Ui } {
     let sp: JeiScreenSpec = jei_screen_spec(sid)
@@ -3023,7 +3048,7 @@ priv fn jsdk_draw_screen_blits_sdk(
                     let eff_dir: JeiAnimDir = JeiSpriteBlit.effective_anim_dir(bl)
                     if draw_jei_sprite_animated_sdk(bl.sprite, dr, eff_dir, frac, JSDK_WHITE) {
                         if bl.sprite == .RecipeArrowFilled && arrow_count == 0u32 {
-                            if jsdk_sense_recipe_arrow("jei.recipe.c${card_idx}.arrow", progress01, dr, mut tt) {
+                            if jsdk_sense_recipe_arrow("jei.recipe.c${card_idx}.arrow", progress01, dr, recipe_label, mut tt) {
                                 arrow_clicked = true
                             }
                             arrow_count += 1u32
@@ -3057,7 +3082,7 @@ priv fn jsdk_draw_screen_blits_sdk(
                         "jei.recipe.c${card_idx}.arrow.${bi}"
                     }
                     if draw_jei_sprite_sdk(bl.sprite, dr, JSDK_WHITE) {
-                        if jsdk_sense_recipe_arrow(aid, eff_p, dr, mut tt) {
+                        if jsdk_sense_recipe_arrow(aid, eff_p, dr, recipe_label, mut tt) {
                             arrow_clicked = true
                         }
                     } else {
@@ -3197,13 +3222,17 @@ priv fn jsdk_draw_recipe_card(
     }
 
     let lay: JeiSdkRecipeLayout = jsdk_resolve_layout(card)
+    let cooking_lay: bool = lay == .Smelting || lay == .Blasting || lay == .Smoking || lay == .Campfire
+    let animate_progress: bool = lay == .GenericMachine || cooking_lay
+    let arrow_progress: f32 = if animate_progress { jsdk_animated_progress(tick, card_idx) } else { card.progress01 }
+    let burn_progress: f32 = if cooking_lay { jsdk_animated_burn(tick, card_idx) } else { card.burn01 }
     let z: marrow.Rect = marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32)
     let in_rects: [marrow.Rect; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z]
     let in_drawn: u64 = 0u64
     let arrow_clicked: bool = false
 
     if jsdk_layout_screen_id(lay) is .Some(sid) {
-        arrow_clicked = jsdk_draw_screen_blits_sdk(sid, card_idx, ox, oy, card.progress01, card.burn01, tick, card.shapeless, mut tt)
+        arrow_clicked = jsdk_draw_screen_blits_sdk(sid, card_idx, ox, oy, arrow_progress, burn_progress, tick, card.shapeless, card.recipe_id_str, mut tt)
         if lay == .Crafting && card.shapeless {
             let sh_r: marrow.Rect = marrow.rect(ox + 108.0f32, oy, 8.0f32, 8.0f32)
             let _: bool = draw_jei_sprite_sdk(.IconShapelessIconV2, sh_r, JSDK_WHITE)
@@ -3388,11 +3417,11 @@ priv fn jsdk_draw_recipe_card(
         let arr_r: marrow.Rect = marrow.rect(cur_x, arr_y, 22.0f32, 16.0f32)
         let arr_id: str = "jei.recipe.c${card_idx}.arrow"
         if draw_jei_sprite_sdk(.RecipeArrow, arr_r, JSDK_WHITE) {
-            let _: bool = draw_jei_sprite_animated_sdk(.RecipeArrowFilled, arr_r, .Left, card.progress01, JSDK_WHITE)
-            if jsdk_sense_recipe_arrow(arr_id, card.progress01, arr_r, mut tt) {
+            let _: bool = draw_jei_sprite_animated_sdk(.RecipeArrowFilled, arr_r, .Left, arrow_progress, JSDK_WHITE)
+            if jsdk_sense_recipe_arrow(arr_id, arrow_progress, arr_r, card.recipe_id_str, mut tt) {
                 arrow_clicked = true
             }
-        } else if kit_vanilla.mc_progress_arrow_clickable_sdk(arr_id, card.progress01, cur_x, arr_y) {
+        } else if kit_vanilla.mc_progress_arrow_clickable_sdk(arr_id, arrow_progress, cur_x, arr_y) {
             arrow_clicked = true
         }
         cur_x += 22.0f32 + JSDK_TANK_GAP
@@ -3453,12 +3482,31 @@ priv fn jsdk_draw_recipe_card(
         if card.energy_per_tick > 0i64 {
             let s: str = "${text.format_compact_count(card.energy_per_tick)} FE/t"
             let sw: f32 = jsdk_measure(s) + 4.0f32
+            if bx + sw > bmax_x && bx > ox {
+                bx = ox
+                by += JSDK_BADGE_ROW_H
+            }
             jsdk_fill_rect(marrow.rect(bx, by, sw, 9.0f32), JSDK_BADGE_BG)
             jsdk_draw_text("", s, bx + 2.0f32, by, 0xFFAA00FFu32, true)
             bx += sw + 2.0f32
+            if card.energy_cost > 0i64 {
+                let ts: str = "Total ${text.format_energy_fe(card.energy_cost)}"
+                let tw: f32 = jsdk_measure(ts) + 4.0f32
+                if bx + tw > bmax_x && bx > ox {
+                    bx = ox
+                    by += JSDK_BADGE_ROW_H
+                }
+                jsdk_fill_rect(marrow.rect(bx, by, tw, 9.0f32), JSDK_BADGE_BG)
+                jsdk_draw_text("", ts, bx + 2.0f32, by, 0xFFD580FFu32, true)
+                bx += tw + 2.0f32
+            }
         } else if card.energy_cost > 0i64 {
             let s: str = text.format_energy_fe(card.energy_cost)
             let sw: f32 = jsdk_measure(s) + 4.0f32
+            if bx + sw > bmax_x && bx > ox {
+                bx = ox
+                by += JSDK_BADGE_ROW_H
+            }
             jsdk_fill_rect(marrow.rect(bx, by, sw, 9.0f32), JSDK_BADGE_BG)
             jsdk_draw_text("", s, bx + 2.0f32, by, 0xFFAA00FFu32, true)
             bx += sw + 2.0f32
