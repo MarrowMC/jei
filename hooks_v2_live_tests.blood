@@ -6430,3 +6430,35 @@ test "jei_v2_panels_keep_off_the_reported_container" {
         on_shutdown()
     }
 }
+
+test "jei_category_meta_asset_loads_for_catalog_namespace" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+
+    let cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    content.ContentPackBuilder.add_item(mut cb, "gtceu", "lv_macerator", jvl_t_item_def())
+    let mcnt: Vec<u8> = content.ContentPackBuilder.finish(move cb)
+    let meta_s: str = "{\"categories\":[{\"type\":\"gtceu:macerator\",\"title\":\"Macerator\",\"icon\":\"gtceu:lv_macerator\",\"catalysts\":[\"gtceu:lv_macerator\"]}]}"
+    let meta_raw: [u8] = meta_s
+    let meta_buf: Vec<u8> = Vec.new<u8>()
+    let mi: u64 = 0u64
+    while mi < meta_raw.len() {
+        meta_buf.push(meta_raw[mi])
+        mi += 1u64
+    }
+    let mcnt_h: u64 = content.id_hash_full(JEI_ASSET_MCNT_PATH)
+    let meta_h: u64 = content.id_hash_full(jei_category_meta_path("gtceu"))
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, "")
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| {
+            s.assets.insert(mcnt_h, move mcnt)
+            s.assets.insert(meta_h, move meta_buf)
+        })
+        on_init()
+        let c: JhkHwCounts = jhk_inspect_hw_counts()
+        assert c.catalog_count >= 1u32
+        assert c.category_count == (JEI_BUILTIN_CATEGORY_COUNT + JEI_EXTENDED_CATEGORY_COUNT + 1u64).to_u32()
+    }
+}

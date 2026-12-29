@@ -735,6 +735,88 @@ priv fn jcatt_zero_alloc_lookup_probe(
     (i_alloy, l_mek, c_shaped, i_miss, n_cats, n_keys, resolved)
 }
 
+test "jcatt_category_metadata_json_sets_title_icon_and_catalysts" {
+    assert jei_category_meta_path("gtceu") == "marrow:jei/category_meta/gtceu"
+
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let k_in: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "raw_iron", "Raw Iron")
+    let k_out: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "gtceu", "crushed_iron", "Crushed Iron")
+    let tiers: [str; 13] = ["lv", "mv", "hv", "ev", "iv", "luv", "zpm", "uv", "uhv", "uev", "uiv", "uxv", "opv"]
+    let k_icon: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "gtceu", "lv_macerator", "Lv Macerator")
+    let k_mvp: u64 = 0u64
+    let t: u64 = 0u64
+    while t < 13u64 {
+        let k: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "gtceu", "${tiers[t]}_macerator", "${tiers[t]} macerator")
+        if tiers[t] == "mv" {
+            k_mvp = k
+        }
+        t += 1u64
+    }
+
+    // Existing generic category gets its layout from the MRC2 recipe first.
+    let h_mac: u64 = recipe_type_hash("gtceu:macerator")
+    let rb: craft.MrcpBuilder = craft.MrcpBuilder.new()
+    let m_in: [craft.Ingredient; 1] = [craft.Ingredient.item(k_in, 2i64)]
+    let m_out: [craft.Output; 1] = [craft.Output.guaranteed(k_out, 2i64)]
+    let _: u32 = craft.MrcpBuilder.add_recipe(
+        mut rb, 501u32, craft.MRCP_TYPE_PROCESSING, 0u32, 400u32, 2000i64, 0i16, 0u32, h_mac,
+        m_in, m_out, "gtceu:macerator/raw_iron",
+    )
+    let raw_mrcp: Vec<u8> = craft.MrcpBuilder.finish(move rb)
+    assert jei_load_mrcp(mut st, raw_mrcp.view_of()) is .Ok(1u32)
+
+    // Build metadata JSON with one recipe-backed category and one metadata-only category.
+    let b: std.bytes.Bytes = std.bytes.Bytes.new()
+    b.push_str("{\"categories\":[")
+    b.push_str("{\"type\":\"gtceu:macerator\",\"title\":\"Macerator\",\"icon\":\"gtceu:lv_macerator\",\"catalysts\":[")
+    t = 0u64
+    while t < 13u64 {
+        if t > 0u64 {
+            b.push_str(",")
+        }
+        b.push_str("\"gtceu:${tiers[t]}_macerator\"")
+        t += 1u64
+    }
+    b.push_str("]}")
+    b.push_str(",{\"type\":\"gtceu:centrifuge\",\"title\":\"Centrifuge\",\"icon\":\"gtceu:lv_macerator\",\"catalysts\":[\"gtceu:mv_centrifuge\"]}")
+    b.push_str("]}")
+    let js: str = std.text.from_utf8_lossy(b.view_of())
+    let raw_json: [u8] = js
+    assert jei_apply_category_meta(mut st, raw_json) == 2u32
+
+    let .Some(ci) = RecipeCategoryRegistry.lookup_index(st.categories, h_mac) else { assert false; return }
+    let cu: u64 = ci.to_u64()
+    assert st.categories.specs[cu].id == "gtceu:macerator"
+    assert st.categories.specs[cu].slug == "gtceu_macerator"
+    assert st.categories.specs[cu].title == "Macerator"
+    assert st.categories.specs[cu].mod_id == "gtceu"
+    assert st.categories.layouts[cu].icon_key == k_icon
+    assert !st.categories.layouts[cu].is_generic
+    // Metadata must preserve the auto-layout slot counts computed from MRC2.
+    assert st.categories.layouts[cu].in_slots == 1u8
+    assert st.categories.layouts[cu].out_slots == 1u8
+    assert RecipeCategoryRegistry.catalysts_for_category(st.categories, h_mac).len() == 13u64
+
+    let h_cent: u64 = recipe_type_hash("gtceu:centrifuge")
+    let .Some(cei) = RecipeCategoryRegistry.lookup_index(st.categories, h_cent) else { assert false; return }
+    assert st.categories.specs[cei.to_u64()].title == "Centrifuge"
+    assert st.categories.specs[cei.to_u64()].slug == "gtceu_centrifuge"
+
+    // Pressing U on an MV macerator opens the Macerator tab with its recipe and 13-catalyst rail.
+    assert jei_open_uses_for(mut st, k_mvp)
+    assert st.recipe_modal.visible
+    assert st.recipe_modal.recipe_count == 1u32
+    assert st.recipe_modal.category_tabs.len() == 1u64
+    assert st.recipe_modal.category_tabs[0u64].title == "Macerator"
+    assert st.recipe_modal.category_tabs[0u64].icon_key == k_icon
+    assert st.recipe_modal.catalysts.len() == 13u64
+
+    // Malformed JSON is ignored and leaves the registry intact.
+    let bad: [u8] = "{\"categories\":[{\"type\":\"broken\""
+    assert jei_apply_category_meta(mut st, bad) == 0u32
+    assert RecipeCategoryRegistry.lookup_index(st.categories, h_mac).is_some()
+}
+
 test "jcatt_category_lookup_zero_heap_allocs_budget" {
     let reg: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
     let h_alloy: u64 = recipe_type_hash("enderio:alloy_smelting")

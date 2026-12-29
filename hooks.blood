@@ -4050,6 +4050,10 @@ priv fn jhk_populate_from_v2(
         }
     }
 
+    // 7. Per-namespace category metadata (`marrow:jei/category_meta/<ns>`) after recipes so
+    // a metadata record for an existing generic category keeps the auto-computed slot layout.
+    let _: u32 = jei_load_category_meta_assets(mut st)
+
     jhk_sort_catalog_default(mut st)
     jei_rebuild_catalog(mut st)
     meta

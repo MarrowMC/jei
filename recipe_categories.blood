@@ -1352,6 +1352,106 @@ pub fn RecipeCategoryRegistry.add_catalyst_by_id(
     )
 }
 
+priv fn jcat_split_ns_path(full: str) -> (str, str) {
+    let raw: [u8] = full
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw[i] == ':' {
+            let ns: str = if i > 0u64 {
+                std.text.from_utf8_lossy(raw[0u64..i])
+            } else {
+                "minecraft"
+            }
+            let path: str = if i + 1u64 < raw.len() {
+                std.text.from_utf8_lossy(raw[i + 1u64..raw.len()])
+            } else {
+                ""
+            }
+            return (move ns, move path)
+        }
+        i += 1u64
+    }
+    ("minecraft", full.clone())
+}
+
+/// Applies data-driven category metadata (title, icon item, and catalyst item IDs) to `reg`.
+///
+/// Creates a generic category when `type_id` is unknown, preserving the existing layout slot and
+/// gauge geometry when it already exists. Returns the dense category index, or `.None` for an
+/// empty or invalid `type_id`.
+pub fn RecipeCategoryRegistry.apply_metadata(
+    mut reg: RecipeCategoryRegistry,
+    type_id: str,
+    title: str,
+    icon_id: str,
+    catalyst_ids: [str],
+) -> Option<u32> {
+    if type_id.len() == 0u64 {
+        return .None
+    }
+    let th: u64 = content.canonical_parse_hash(type_id)
+    if th == 0u64 {
+        return .None
+    }
+    let idx: u32 = match RecipeCategoryRegistry.lookup_index(reg, th) {
+        .Some(existing) => existing,
+        .None => {
+            let (new_idx, _): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
+                mut reg,
+                th,
+                "",
+                0u16,
+                0u16,
+                GenericCategoryFeatures {
+                    has_energy: false
+                    has_fluid_in: false
+                    has_fluid_out: false
+                    has_chem_in: false
+                    has_chem_out: false
+                    has_xp: false
+                    has_chance: false
+                },
+            )
+            new_idx
+        },
+    }
+    let iu: u64 = idx.to_u64()
+    if iu >= reg.specs.len() || iu >= reg.layouts.len() {
+        return .None
+    }
+    let chosen_title: str = if title.len() > 0u64 {
+        title
+    } else {
+        reg.specs[iu].title.clone()
+    }
+    let (ns, _): (str, str) = jcat_split_ns_path(type_id)
+    reg.specs[iu].id = type_id.clone()
+    reg.specs[iu].slug = jcat_sanitize_slug(type_id)
+    reg.specs[iu].short_label = jcat_short_from_title(chosen_title)
+    reg.specs[iu].mod_id = ns
+    reg.specs[iu].title = chosen_title
+    let lay: RecipeCategoryLayout = reg.layouts[iu]
+    lay.is_generic = false
+    if icon_id.len() > 0u64 {
+        let ih: u64 = content.canonical_parse_hash(icon_id)
+        if ih != 0u64 {
+            lay.icon_key = ih
+        }
+    }
+    reg.layouts[iu] = lay
+    reg.specs[iu].layout = lay
+    let ci: u64 = 0u64
+    while ci < catalyst_ids.len() {
+        let ch: u64 = content.canonical_parse_hash(catalyst_ids[ci])
+        if ch != 0u64 {
+            let _: bool = RecipeCategoryRegistry.add_catalyst(mut reg, th, ch)
+        }
+        ci += 1u64
+    }
+    reg.dirty = true
+    .Some(idx)
+}
+
 /// Rebuilds the sorted hash lookup table and bidirectional catalyst CSR indexes in place.
 pub fn RecipeCategoryRegistry.build(mut reg: RecipeCategoryRegistry) {
     let n_specs: u64 = reg.layouts.len()

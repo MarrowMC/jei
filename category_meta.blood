@@ -1,0 +1,187 @@
+namespace jei
+
+// Data-driven recipe category metadata loading for JEI.
+//
+// A mod ships one UTF-8 JSON asset at `marrow:jei/category_meta/<namespace>`:
+//
+//   {"categories":[
+//     {"type":"gtceu:macerator",
+//      "title":"Macerator",
+//      "icon":"gtceu:lv_macerator",
+//      "catalysts":["gtceu:lv_macerator", "..."]}
+//   ]}
+//
+// The asset is probed lazily for every namespace found in the loaded catalog or category
+// registry, so neither JEI nor this loader hardcodes GTCEu names. Malformed JSON or malformed
+// records are skipped without disturbing existing categories.
+
+/// Prefix of per-namespace category metadata assets (`marrow:jei/category_meta/<namespace>`).
+pub const JEI_CATEGORY_META_PATH_PREFIX: str = "marrow:jei/category_meta/"
+
+/// Maximum accepted category metadata asset size in bytes.
+pub const JEI_CATEGORY_META_MAX_BYTES: i64 = 4_194_304i64
+
+priv fn jcm_opt_field(c: std.json.Cursor, key: str) -> Option<std.json.Cursor> {
+    let r: Option<Option<std.json.Cursor>> = try {
+        .Some(c.opt_field(key)?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match r {
+        .Some(v) => v,
+        .None => .None,
+    }
+}
+
+priv fn jcm_is_kind(c: std.json.Cursor, want: std.json.Kind) -> bool {
+    let k: Option<std.json.Kind> = try {
+        .Some(c.kind()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match k {
+        .Some(v) => v == want,
+        .None => false,
+    }
+}
+
+priv fn jcm_str_field(c: std.json.Cursor, key: str) -> str {
+    let v: Option<str> = try {
+        c.opt_str(key)?
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match v {
+        .Some(s) => s,
+        .None => "",
+    }
+}
+
+priv fn jcm_elem_str(c: std.json.Cursor) -> str {
+    let s: Option<str> = try {
+        .Some(c.as_str()?)
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+    match s {
+        .Some(v) => v,
+        .None => "",
+    }
+}
+
+/// Returns the pack VFS asset path for `namespace`'s category metadata.
+pub fn jei_category_meta_path(ns: str) -> str {
+    "${JEI_CATEGORY_META_PATH_PREFIX}${ns}"
+}
+
+/// Parses a category metadata JSON document and applies every valid category record to
+/// `st.categories`, returning the number of applied records.
+pub fn jei_apply_category_meta(mut st: JeiRuntimeState, raw: [u8]) -> u32 {
+    if raw.len() == 0u64 {
+        return 0u32
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(raw)
+    if !jcm_is_kind(root, .Object) {
+        return 0u32
+    }
+    let cats_opt: Option<std.json.Cursor> = jcm_opt_field(root, "categories")
+    let .Some(cats) = cats_opt else { return 0u32 }
+    if !jcm_is_kind(cats, .Array) {
+        return 0u32
+    }
+    let it: std.json.Cursor = cats
+    let applied: u32 = 0u32
+    while true {
+        let elem_opt: Option<std.json.Cursor> = try {
+            it.next_elem()?
+        } catch {
+            std.json.Bad { .. } => .None
+        }
+        let .Some(cat) = elem_opt else { break }
+        if !jcm_is_kind(cat, .Object) {
+            continue
+        }
+        let type_id: str = jcm_str_field(cat, "type")
+        if type_id.len() == 0u64 {
+            continue
+        }
+        let title: str = jcm_str_field(cat, "title")
+        let icon: str = jcm_str_field(cat, "icon")
+        let catalyst_ids: Vec<str> = Vec.new<str>()
+        if jcm_opt_field(cat, "catalysts") is .Some(arr) && jcm_is_kind(arr, .Array) {
+            let cit: std.json.Cursor = arr
+            while true {
+                let ce_opt: Option<std.json.Cursor> = try {
+                    cit.next_elem()?
+                } catch {
+                    std.json.Bad { .. } => .None
+                }
+                let .Some(ce) = ce_opt else { break }
+                let cid: str = jcm_elem_str(ce)
+                if cid.len() > 0u64 {
+                    catalyst_ids.push(move cid)
+                }
+            }
+        }
+        if RecipeCategoryRegistry.apply_metadata(
+            mut st.categories,
+            type_id,
+            title,
+            icon,
+            catalyst_ids.view_of(),
+        ) is .Some(_) {
+            applied += 1u32
+        }
+    }
+    if st.categories.dirty {
+        RecipeCategoryRegistry.build(mut st.categories)
+    }
+    applied
+}
+
+/// Reads `marrow:jei/category_meta/<namespace>` from the mounted pack and applies it.
+/// Returns `0` when the asset is absent, empty, oversized, or unreadable.
+pub fn jei_load_category_meta_asset(mut st: JeiRuntimeState, ns: str) -> u32 needs { marrow.Assets } {
+    if ns.len() == 0u64 {
+        return 0u32
+    }
+    let path: str = jei_category_meta_path(ns)
+    let ph: u64 = content.id_hash_full(path)
+    let probe: [u8; 0] = []
+    let needed: i64 = marrow.Assets.read_asset(ph, mut probe)
+    if needed <= 0i64 || needed > JEI_CATEGORY_META_MAX_BYTES {
+        return 0u32
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(needed.to_u64(), 0u8)
+    let got: i64 = marrow.Assets.read_asset(ph, mut buf.view_of_mut())
+    if got != needed {
+        return 0u32
+    }
+    jei_apply_category_meta(mut st, buf.view_of())
+}
+
+/// Probes `marrow:jei/category_meta/<namespace>` for each unique namespace present in the
+/// loaded catalog or category registry. Returns the total number of applied category records.
+pub fn jei_load_category_meta_assets(mut st: JeiRuntimeState) -> u32 needs { marrow.Assets } {
+    let seen: Map<str, bool> = Map.new<str, bool>()
+    let applied: u32 = 0u32
+    let i: u64 = 0u64
+    while i < st.catalog.entries.len() {
+        let ns: str = st.catalog.entries[i].mod_id.clone()
+        if ns.len() > 0u64 && seen.get_view(ns).is_none() {
+            seen.insert(ns.clone(), true)
+            applied += jei_load_category_meta_asset(mut st, ns)
+        }
+        i += 1u64
+    }
+    i = 0u64
+    while i < st.categories.specs.len() {
+        let ns: str = st.categories.specs[i].mod_id.clone()
+        if ns.len() > 0u64 && seen.get_view(ns).is_none() {
+            seen.insert(ns.clone(), true)
+            applied += jei_load_category_meta_asset(mut st, ns)
+        }
+        i += 1u64
+    }
+    applied
+}
