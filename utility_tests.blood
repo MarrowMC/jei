@@ -1345,3 +1345,50 @@ test "utility_mouse_pickup_stacks_matching_and_reports_cursor_occupied" {
         on_shutdown()
     }
 }
+
+test "utility_toggle_rain_toggles_between_clear_and_rain" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let policy: ServerCheatPolicy = ServerCheatPolicy.defaults()
+    let op: CheatCallerContext = CheatCallerContext { perm_level: 2u8, cheat_enabled: true, is_creative: false, has_give_perm: true }
+    let non_op: CheatCallerContext = CheatCallerContext { perm_level: 0u8, cheat_enabled: true, is_creative: true, has_give_perm: false }
+
+    provide { marrow.SimHost(sim) } {
+        // Default clear world -> not raining, command starts rain.
+        assert !utility_is_raining(0i32)
+        assert utility_command_text(.ToggleRain, utility_is_raining(0i32)) == "/weather rain"
+        assert authorized_utility_command(.ToggleRain, 2u8, true, false) == "/weather rain"
+        assert authorized_utility_command(.ToggleRain, 2u8, true, true) == "/weather clear"
+        assert authorized_utility_command(.ToggleRain, 1u8, true, true) == ""
+
+        // Non-OP caller is denied without changing weather.
+        assert jhk_apply_toggle_rain(non_op, policy) == .InsufficientPerm
+        assert !utility_is_raining(0i32)
+
+        // OP caller toggles clear -> rain -> clear via WorldWrite.set_world_weather.
+        assert jhk_apply_toggle_rain(op, policy) == .None
+        assert utility_is_raining(0i32)
+        assert utility_command_text(.ToggleRain, utility_is_raining(0i32)) == "/weather clear"
+
+        assert jhk_apply_toggle_rain(op, policy) == .None
+        assert !utility_is_raining(0i32)
+        assert utility_command_text(.ToggleRain, utility_is_raining(0i32)) == "/weather rain"
+
+        // Active thunder also clears on toggle.
+        assert marrow.WorldWrite.set_world_weather(0i32, marrow.WEATHER_THUNDER, 1200u32)
+        assert utility_is_raining(0i32)
+        assert jhk_apply_toggle_rain(op, policy) == .None
+        assert !utility_is_raining(0i32)
+
+        // Fallback to mirrored WorldInfo when weather_timers is absent.
+        marrow.sim_set_weather_timers(sim, 0i32, .None)
+        let wi: marrow.WorldInfo = marrow.world_info_empty()
+        wi.rain = 0.75f32
+        marrow.sim_set_world_info(sim, 0i32, wi)
+        assert utility_is_raining(0i32)
+        wi.rain = 0.0f32
+        wi.thunder = 0.0f32
+        marrow.sim_set_world_info(sim, 0i32, wi)
+        assert !utility_is_raining(0i32)
+    }
+}
