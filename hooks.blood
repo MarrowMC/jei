@@ -5693,6 +5693,20 @@ priv fn jhk_authorize_op_utility(
     }
 }
 
+priv fn jhk_apply_toggle_rain(
+    caller: CheatCallerContext,
+    policy: ServerCheatPolicy,
+) -> CheatDenyReason needs { marrow.WorldRead, marrow.WorldWrite } {
+    let reason: CheatDenyReason = jhk_authorize_op_utility(.ToggleRain, caller, policy)
+    if reason != .None {
+        return reason
+    }
+    // In Minecraft 26.4.1, WeatherData is shared across all weather-capable dimensions.
+    let next_kind: u8 = if utility_is_raining(0i32) { marrow.WEATHER_CLEAR } else { marrow.WEATHER_RAIN }
+    let _: bool = marrow.WorldWrite.set_world_weather(0i32, next_kind, 0u32)
+    .None
+}
+
 @budget(max_heap_allocs: 0)
 priv fn jhk_creative_lacks_cursor_menu(open_menu: Option<marrow.PlayerOpenMenu>) -> bool {
     // Vanilla 26.4.1 ClientPacketListener.handleSetCursorItem drops
@@ -9804,6 +9818,7 @@ priv fn jhk_drain_net_c2s(mut box_val: JhkLiveBox) -> bool needs { marrow.Core, 
                         jhk_apply_cheat_give_v2(box_val.state.catalog, sender_id, req, caller, util_policy)
                     },
                     .TrashCursor => apply_delete_carried(sender_id, caller, util_policy),
+                    .ToggleRain => jhk_apply_toggle_rain(caller, util_policy),
                     _ => jhk_authorize_op_utility(pkt.action, caller, util_policy),
                 },
             }

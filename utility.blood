@@ -174,15 +174,32 @@ priv fn ut_is_valid_give_count(count: i64) -> bool {
     count >= 1i64 && count <= JEI_MAX_GIVE_COUNT
 }
 
+/// Returns `true` when rain or thunder is currently active in `dim`.
+///
+/// Reads authoritative server `WorldRead.weather_timers(dim)` when available, and falls back
+/// to mirrored `WorldRead.world_info(dim)` on client hooks or when timers are absent.
+pub fn utility_is_raining(dim: i32) -> bool needs { marrow.WorldRead } {
+    if marrow.WorldRead.weather_timers(dim) is .Some(wt) {
+        return wt.raining || wt.thundering
+    }
+    if marrow.WorldRead.world_info(dim) is .Some(info) {
+        return info.rain > 0.0f32 || info.thunder > 0.0f32
+    }
+    false
+}
+
 /// Returns the slash command text corresponding to `action`, or `""` for actions that
 /// require a binary wire packet or server-side authorization (`GiveItem`).
-pub fn utility_command_text(action: UtilityAction) -> str {
+///
+/// For `UtilityAction.ToggleRain`, pass `is_raining` (for example from `utility_is_raining`)
+/// to emit `"/weather clear"` while raining or thundering and `"/weather rain"` while clear.
+pub fn utility_command_text(action: UtilityAction, is_raining: bool = false) -> str {
     match action {
         .TimeDawn => "/time set 0",
         .TimeNoon => "/time set 6000",
         .TimeDusk => "/time set 12000",
         .TimeMidnight => "/time set 18000",
-        .ToggleRain => "/weather clear",
+        .ToggleRain => if is_raining { "/weather clear" } else { "/weather rain" },
         .Heal => "/heal",
         .ModeSurvival => "/gamemode survival",
         .ModeCreative => "/gamemode creative",
@@ -200,13 +217,14 @@ pub fn authorized_utility_command(
     action: UtilityAction,
     perm_level: u8,
     cheat_enabled: bool,
+    is_raining: bool = false,
 ) -> str {
     if !authorize_utility(action, perm_level, cheat_enabled) {
         return ""
     }
     match action {
         .GiveItem(key, count) => "/give @s ${key} ${count}",
-        _ => utility_command_text(action),
+        _ => utility_command_text(action, is_raining),
     }
 }
 
