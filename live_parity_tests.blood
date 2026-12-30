@@ -857,6 +857,16 @@ test "jlp_t_bookmarks_groups_config_persistence_and_color_search" {
 
     provide { marrow.SimHost(sim) } {
         // 1. ^color search inference (plus token boundary: light_blue vs blue) alongside @/#/%/&.
+        // Both ^color and &resource_id default to .Disabled (matching upstream JEI).
+        assert jhk_inspect_search_count("^red") == 0u32
+        assert jhk_inspect_search_count("&minecraft:red_wool") == 0u32
+        if jhk_try_claim_existing() is .Ready { handle, persisted, slot } {
+            let bv: JhkLiveBox = move slot
+            bv.config.color_search = .RequirePrefix
+            bv.config.resource_id_search = .Enabled
+            let _: bool = jhk_apply_config_to_state(mut bv)
+            jhk_release_live_box(handle, persisted, move bv)
+        }
         assert jhk_inspect_search_count("^red") == 1u32
         assert jhk_inspect_search_count("^light_blue") == 1u32
         assert jhk_inspect_search_count("^blue") == 2u32
@@ -1755,27 +1765,27 @@ test "jlp_t_resource_id_search_modes_and_trigram_bypass" {
     assert ExtQuery.matches_fields_full_with_resource_id_mode(q_pref, f_oak, empty_t, "Minecraft", "", "minecraft:oak_planks", .RequirePrefix)
     assert ExtQuery.matches_fields_full_with_resource_id_mode(q_bare, f_oak, empty_t, "Minecraft", "", "minecraft:oak_planks", .Enabled)
 
-    // Live hook default is Enabled; switching to Disabled persists across world reload.
+    // Live hook default is Disabled (matching upstream JEI); switching to Enabled persists across world reload.
     let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jlp_t_boot_sim()
     defer marrow.sim_close(move sim)
     provide { marrow.SimHost(sim) } {
+        assert jhk_inspect_search_count("&oak_planks") == 0u32
+        assert jhk_inspect_search_count("minecraft:oak_planks") == 0u32
         assert jhk_inspect_search_count("oak_planks") >= 1u32
-        assert jhk_inspect_search_count("&oak_planks") >= 1u32
         assert jhk_inspect_search_count("Oak Planks") >= 1u32
         jhk_inspect_set_search_query("oak_planks")
         assert jhk_inspect_hw_counts().visible_row_count >= 1u32
 
-        jhk_inspect_set_resource_id_search(.Disabled)
-        assert jhk_inspect_search_count("&oak_planks") == 0u32
-        assert jhk_inspect_search_count("minecraft:oak_planks") == 0u32
-        assert jhk_inspect_search_count("oak_planks") >= 1u32
+        jhk_inspect_set_resource_id_search(.Enabled)
+        assert jhk_inspect_search_count("&oak_planks") >= 1u32
+        assert jhk_inspect_search_count("minecraft:oak_planks") >= 1u32
 
         on_world_save()
         reset_jei_live_state()
         on_world_load()
         on_client_tick()
-        assert jhk_inspect_search_count("&oak_planks") == 0u32
-        assert jhk_inspect_search_count("minecraft:oak_planks") == 0u32
+        assert jhk_inspect_search_count("&oak_planks") >= 1u32
+        assert jhk_inspect_search_count("minecraft:oak_planks") >= 1u32
         on_shutdown()
     }
 }
