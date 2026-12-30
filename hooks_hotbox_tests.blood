@@ -148,6 +148,11 @@ priv layer JhbCountingSave(
             true
         })
     }
+    fn list_blob_keys(cursor: marrow.SaveBlobKeysCursor, mut out: [u64]) -> marrow.SaveBlobKeysPage {
+        provide { marrow.SimHost(s) } {
+            marrow.Save.list_blob_keys(cursor, mut out)
+        }
+    }
 }
 
 priv layer JhbStubSave: marrow.Save {
@@ -157,6 +162,13 @@ priv layer JhbStubSave: marrow.Save {
     fn cfg_get(_key: str, fallback: str) -> str { fallback.clone() }
     fn cfg_set(_key: str, _val: str) {}
     fn cfg_flush() -> bool { false }
+    fn list_blob_keys(_cursor: marrow.SaveBlobKeysCursor, mut _out: [u64]) -> marrow.SaveBlobKeysPage {
+        marrow.SaveBlobKeysPage {
+            status: marrow.SAVE_BLOB_KEYS_UNLOADED,
+            count: 0u32,
+            next_cursor: marrow.SaveBlobKeysCursor.start(),
+        }
+    }
 }
 
 priv fn jhb_t_build_single_item_mcnt(item_id: str) -> Vec<u8> {
