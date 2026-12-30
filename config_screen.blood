@@ -691,12 +691,12 @@ pub fn JeiConfig.defaults() -> JeiConfig {
         mod_search: .RequirePrefix
         tag_search: .RequirePrefix
         tooltip_search: .Enabled
-        creative_tab_search: .RequirePrefix
-        color_search: .RequirePrefix
-        resource_id_search: .Enabled
+        creative_tab_search: .Disabled
+        color_search: .Disabled
+        resource_id_search: .Disabled
         search_completion: true
         search_mod_aliases: true
-        search_short_mod_names: true
+        search_short_mod_names: false
         search_advanced_tooltips: false
         nav_mode: .Pagination
         nav_visibility: .Enabled

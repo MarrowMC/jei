@@ -232,7 +232,10 @@ test "joa_search_all_prefixes_operators_phrases_and_mcnt_tabs" {
     assert st.visible_rows.len() == 5u64
 
     // Case-insensitive substring (ASCII + Latin-1 Supplement); with resource_id_search
-    // defaulting to .Enabled, "IRON" matches iron_ingot, raw_iron_ingot, and minecraft:iron_sword.
+    // defaulting to .Disabled, "IRON" matches display names only until enabled.
+    set_search_query(mut st, "IRON")
+    assert st.visible_rows.len() == 2u64
+    set_resource_id_search_mode(mut st, .Enabled)
     set_search_query(mut st, "IRON")
     assert st.visible_rows.len() == 3u64
     set_search_query(mut st, "ÉPÉE")
@@ -293,6 +296,7 @@ test "joa_search_all_prefixes_operators_phrases_and_mcnt_tabs" {
 
     // `jei_register_catalog_entry` does NOT leak tooltip text into `&resource_id`.
     let st_reg: JeiRuntimeState = JeiRuntimeState.new()
+    set_resource_id_search_mode(mut st_reg, .RequirePrefix)
     let empty_t: [str; 0] = []
     let ridx: u32 = jei_register_catalog_entry(mut st_reg, k_iron, "Iron", "minecraft", "shiny lore", empty_t, "silver")
     jei_rebuild_catalog(mut st_reg)

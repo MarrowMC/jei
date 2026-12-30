@@ -165,7 +165,7 @@ pub struct JeiRuntimeState {
     pub search_modes: JeiSearchModes
     /// Active screen-space player or container inventory slots dimmed during highlight mode.
     pub inventory_slots: Vec<HighlightSlot>
-    /// Matching mode applied to bare and `&resource_id` search terms (defaults to `.Enabled`).
+    /// Matching mode applied to bare and `&resource_id` search terms (defaults to `.Disabled`).
     pub resource_id_search: SearchPrefixMode
     /// Sort order of the ingredient list, most important stage first.
     pub sort_stages: [IngredientSortStage; 7]
@@ -241,7 +241,7 @@ pub fn JeiRuntimeState.new() -> JeiRuntimeState {
         tag_cycle_step: 0u64
         search_modes: JeiSearchModes.prefix_only()
         inventory_slots: Vec.new<HighlightSlot>()
-        resource_id_search: SearchPrefixMode.Enabled
+        resource_id_search: SearchPrefixMode.Disabled
         sort_stages: JEI_DEFAULT_SORT_STAGES
         sort_order: Vec.new<u32>()
         list_options: JeiListOptions.defaults()

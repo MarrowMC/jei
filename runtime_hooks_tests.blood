@@ -1694,9 +1694,9 @@ test "jei_hud_hidden_clears_hover_skips_shortcuts_and_tracks_releases" {
     assert st.state.hovered_key == 0u64
 }
 test "jh_test_default_resource_id_search_and_underscore_separator" {
-    assert JeiConfig.defaults().resource_id_search == .Enabled
+    assert JeiConfig.defaults().resource_id_search == .Disabled
     let st: JeiRuntimeState = JeiRuntimeState.new()
-    assert st.resource_id_search == .Enabled
+    assert st.resource_id_search == .Disabled
 
     let k_vib: u64 = content.canonical_item_hash("enderio", "vibrant_alloy_ingot")
     let k_oak: u64 = content.canonical_item_hash("minecraft", "oak_planks")
@@ -1708,6 +1708,12 @@ test "jh_test_default_resource_id_search_and_underscore_separator" {
     assert jei_set_catalog_resource_id(mut st, i_vib, "enderio:vibrant_alloy_ingot")
     assert jei_set_catalog_resource_id(mut st, i_oak, "minecraft:oak_planks")
     jei_rebuild_catalog(mut st)
+
+    set_search_query(mut st, "&enderio:vibrant_alloy_ingot")
+    assert st.visible_rows.is_empty()
+    set_resource_id_search_mode(mut st, .Enabled)
+    set_search_query(mut st, "&enderio:vibrant_alloy_ingot")
+    assert st.visible_rows.len() == 1u64 && st.visible_rows[0u64].key == k_vib
 
     set_search_query(mut st, "vibrant_alloy")
     assert st.visible_rows.len() == 1u64 && st.visible_rows[0u64].key == k_vib
