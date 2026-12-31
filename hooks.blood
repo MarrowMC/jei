@@ -2439,6 +2439,36 @@ priv fn jhk_ensure_assets_loaded(
     jhk_reset_completion(mut box_val)
 }
 
+// Checks live catalog/recipe sources at most once per `client_ticks` and
+// reloads synchronously when stale. Returns `true` if a reload ran.
+// When `assets_loaded` is already `false`, skips the redundant hex-config
+// dirty check because `jhk_populate_from_v2` reads and records the latest
+// signatures directly.
+priv fn jhk_ensure_assets_fresh(
+    mut box_val: JhkLiveBox,
+) -> bool needs { marrow.Core, marrow.Assets, marrow.Data, marrow.Save } {
+    let need_vcat_check: bool = !box_val.sources_vcat_checked
+        || box_val.sources_vcat_checked_tick != box_val.client_ticks
+    if box_val.assets_loaded && jhk_check_live_sources_dirty(box_val, need_vcat_check) {
+        box_val.assets_loaded = false
+    }
+    if !box_val.assets_loaded {
+        let was_ever_loaded: bool = box_val.assets_ever_loaded
+        let prev_cat: u32 = box_val.snap.loaded_catalog_count
+        let prev_rec: u32 = box_val.snap.loaded_recipe_count
+        jhk_ensure_assets_loaded(mut box_val)
+        box_val.sources_vcat_checked = true
+        box_val.sources_vcat_checked_tick = box_val.client_ticks
+        return was_ever_loaded
+            || box_val.snap.loaded_catalog_count != prev_cat
+            || box_val.snap.loaded_recipe_count != prev_rec
+    }
+    if need_vcat_check {
+        box_val.sources_vcat_checked = true
+        box_val.sources_vcat_checked_tick = box_val.client_ticks
+    }
+    false
+}
 priv fn jhk_audit_catalog_keys(st: JeiRuntimeState) -> (u32, u32) {
     let n: u64 = st.catalog.entries.len()
     let empty_ids: u32 = 0u32
@@ -5219,7 +5249,9 @@ priv fn jhk_poll_ipc_requests(
         marrow.Save.cfg_set(JEI_CFG_OPEN_CATEGORY, "")
         let cat_h: u64 = jhk_parse_id_or_hash(cat_req, true)
         if cat_h != 0u64 {
-            jhk_ensure_assets_loaded(mut box_val)
+            if jhk_ensure_assets_fresh(mut box_val) {
+                box_val.snap_dirty = true
+            }
             if jei_open_category(mut box_val.state, cat_h) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_transfer_missing_mask = 0u64
@@ -5233,7 +5265,9 @@ priv fn jhk_poll_ipc_requests(
         marrow.Save.cfg_set(JEI_CFG_SHOW_RECIPES, "")
         let key: u64 = jhk_parse_id_or_hash(rec_req, false)
         if key != 0u64 {
-            jhk_ensure_assets_loaded(mut box_val)
+            if jhk_ensure_assets_fresh(mut box_val) {
+                box_val.snap_dirty = true
+            }
             if jei_open_recipes_for(mut box_val.state, key) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_transfer_missing_mask = 0u64
@@ -5249,7 +5283,9 @@ priv fn jhk_poll_ipc_requests(
         marrow.Save.cfg_set(JEI_CFG_SHOW_USES, "")
         let key: u64 = jhk_parse_id_or_hash(use_req, false)
         if key != 0u64 {
-            jhk_ensure_assets_loaded(mut box_val)
+            if jhk_ensure_assets_fresh(mut box_val) {
+                box_val.snap_dirty = true
+            }
             if jei_open_uses_for(mut box_val.state, key) {
                 box_val.recipe_modal_page = 0u32
                 box_val.last_transfer_missing_mask = 0u64
@@ -7043,6 +7079,11 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             let esc_tick: u64 = box_val.client_ticks
             box_val.client_ticks += 1u64
             let in_world: bool = jhk_is_world_active(box_val)
+            if !in_world && box_val.in_world {
+                box_val.in_world = false
+                box_val.sources_vcat_checked = false
+                box_val.sources_vcat_checked_tick = 0u64
+            }
             jhk_sync_local_player_id(mut box_val, in_world)
             let raw_screen_open: bool = jhk_sync_active_screen_id(mut box_val)
             let hud_hidden: bool = jhk_is_hud_suppressed_with(
@@ -7072,15 +7113,28 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 jhk_capture_snapshot(box_val.state, mut box_val.snap)
                 box_val.snap_dirty = true
             }
-            let check_vcat: bool = box_val.state.state.visible || !box_val.vcat_loaded
-            let src_changed: bool = jhk_check_live_sources_dirty(box_val, check_vcat)
-            if check_vcat {
-                box_val.sources_vcat_checked = true
-                box_val.sources_vcat_checked_tick = box_val.client_ticks
+            let always_show: bool = jhk_read_always_show(box_val.always_show)
+            box_val.always_show = always_show
+            let pre_any_modal: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
+            let surface_needed: bool = !hud_hidden && !jhk_is_hud_idle_hidden(
+                box_val.state.state.visible,
+                pre_any_modal,
+                box_val.config_screen.open,
+                host_screen_open,
+                always_show,
+                in_world,
+            )
+            // Defer VCAT/MRC2/MTAG polling and full catalog/recipe indexing until a JEI
+            // surface is actually visible (or requested on demand by IPC or R/U/T).
+            let src_changed: bool = if surface_needed {
+                jhk_ensure_assets_fresh(mut box_val)
+            } else {
+                if jhk_clot_sections_changed(box_val.mcnt_sec_len, box_val.mrc2_sec_len, box_val.mloc_sec_len) {
+                    box_val.assets_loaded = false
+                }
+                false
             }
             if src_changed {
-                box_val.assets_loaded = false
-                jhk_ensure_assets_loaded(mut box_val)
                 box_val.snap_dirty = true
             }
             let (ipc_changed, ipc_profile_changed): (bool, bool) = jhk_poll_ipc_requests(mut box_val)
@@ -7099,8 +7153,6 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
                 box_val.vanilla_transfer = .None
             }
 
-            let always_show: bool = jhk_read_always_show(box_val.always_show)
-            box_val.always_show = always_show
             let any_modal: bool = box_val.state.recipe_modal.visible || box_val.state.dag_modal.visible
             let interactive_surface: bool = jhk_is_surface_interactive(
                 box_val.state.state.visible,
@@ -7262,8 +7314,14 @@ pub fn on_client_tick() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input
             let need_assets_cfg: u64 = (1u64 << JHK_KB_SHOW_RECIPES)
                 | (1u64 << JHK_KB_SHOW_USES)
                 | (1u64 << JHK_KB_RECIPE_TREE)
-            if (rising & (JEI_KEY_BIT_R | JEI_KEY_BIT_U)) != 0u16 || (cfg_rising & need_assets_cfg) != 0u64 {
-                jhk_ensure_assets_loaded(mut box_val)
+            if (host_screen_open || interactive_surface)
+                && !host_typing
+                && !box_val.config_screen.open
+                && ((rising & (JEI_KEY_BIT_R | JEI_KEY_BIT_U)) != 0u16 || (cfg_rising & need_assets_cfg) != 0u64)
+            {
+                if jhk_ensure_assets_fresh(mut box_val) {
+                    box_val.snap_dirty = true
+                }
             }
             box_val.state.last_now_ms = now_ms
             if falling != 0u16 {
@@ -9424,6 +9482,8 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
             let in_world: bool = jhk_is_world_active(box_val)
             if !in_world && box_val.in_world {
                 box_val.in_world = false
+                box_val.sources_vcat_checked = false
+                box_val.sources_vcat_checked_tick = 0u64
             }
             jhk_sync_local_player_id(mut box_val, in_world)
             let raw_screen_open: bool = jhk_sync_active_screen_id(mut box_val)
@@ -9457,17 +9517,11 @@ pub fn on_hud_2d() needs { marrow.Core, marrow.Ui, marrow.Gpu, marrow.Input, mar
                 always_show,
                 in_world,
             )
-            let want_vcat_hud: bool = !idle_hidden || !box_val.vcat_loaded
-            let check_vcat_hud: bool = want_vcat_hud
-                && (!box_val.sources_vcat_checked || box_val.sources_vcat_checked_tick != box_val.client_ticks)
-            if jhk_check_live_sources_dirty(box_val, check_vcat_hud) {
+            if !idle_hidden {
+                let _: bool = jhk_ensure_assets_fresh(mut box_val)
+            } else if jhk_clot_sections_changed(box_val.mcnt_sec_len, box_val.mrc2_sec_len, box_val.mloc_sec_len) {
                 box_val.assets_loaded = false
             }
-            if check_vcat_hud {
-                box_val.sources_vcat_checked = true
-                box_val.sources_vcat_checked_tick = box_val.client_ticks
-            }
-            jhk_ensure_assets_loaded(mut box_val)
             let (ipc_changed, ipc_profile_changed): (bool, bool) = jhk_poll_ipc_requests(mut box_val)
             if ipc_profile_changed {
                 box_val.profile_dirty = true
@@ -10068,6 +10122,8 @@ pub fn on_world_load() needs { marrow.Core, marrow.Save } {
                     box_val.in_world = true
                     box_val.world_render_seen = false
                     box_val.last_world_render_hud_frame = box_val.hud_frames
+                    box_val.sources_vcat_checked = false
+                    box_val.sources_vcat_checked_tick = 0u64
                     close_active_modal(mut box_val.state)
                     ConfigScreenState.close_screen(mut box_val.config_screen)
                 }
