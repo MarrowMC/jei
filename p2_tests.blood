@@ -891,3 +891,73 @@ test "p2_zero_alloc_hot_paths_budget" {
     let (lines, spans, dir): (u64, u64, PageFlipDir) = jp2_zero_alloc_hot_paths(mut obuf, mut sbuf)
     assert lines == 54u64 && spans > 0u64 && dir == .Next
 }
+priv fn jp2_find_slot_well_bounds(sim: marrow.SimState, sprite_id: u32) -> Option<marrow.Rect> {
+    let i: u64 = 0u64
+    while i < sim.nine_slice_draws.len() {
+        let d: marrow.NineSliceDraw = sim.nine_slice_draws[i]
+        if d.sprite_id == sprite_id {
+            return .Some(d.bounds)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+test "issue_59_borderless_well_text_edits_are_inset" {
+    // 1. Helper clamping and integer-pixel behavior across normal, narrow, tiny, and zero rects.
+    let n0: marrow.Rect = jcs_inset_well_edit_rect(marrow.rect(10.0f32, 20.0f32, 120.0f32, 16.0f32))
+    assert n0.x == 13.0f32 && n0.y == 21.0f32 && n0.w == 114.0f32 && n0.h == 14.0f32
+    let n1: marrow.Rect = jcs_inset_well_edit_rect(marrow.rect(10.0f32, 20.0f32, 6.0f32, 16.0f32))
+    assert n1.x == 11.0f32 && n1.y == 21.0f32 && n1.w == 4.0f32 && n1.h == 14.0f32
+    let n2: marrow.Rect = jcs_inset_well_edit_rect(marrow.rect(10.0f32, 20.0f32, 2.0f32, 2.0f32))
+    assert n2.x == 10.0f32 && n2.y == 20.0f32 && n2.w == 2.0f32 && n2.h == 2.0f32
+    let n3: marrow.Rect = jcs_inset_well_edit_rect(marrow.rect(0.0f32, 0.0f32, 0.0f32, 0.0f32))
+    assert n3.w == 0.0f32 && n3.h == 0.0f32
+
+    // 2. Bookmark group create/rename popover insets jei.bm.grp.draft inside the SPR_SLOT_DARK well.
+    let s1: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move s1)
+    let book: BookmarkGroupBook = BookmarkGroupBook.new()
+    let crud: BookmarkGroupCrudState = BookmarkGroupCrudState.new()
+    BookmarkGroupCrudState.begin_create(mut crud)
+    provide { marrow.SimHost(s1) } {
+        let _: BookmarkGroupCrudEvent = render_bookmark_group_bar_sdk(
+            kit_vanilla.VanillaTheme.dark(), mut crud, mut book, marrow.rect(4.0f32, 4.0f32, 120.0f32, 16.0f32),
+        )
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s1, |mut sim: marrow.SimState| {
+        let .Some(well) = jp2_find_slot_well_bounds(sim, theme.SPR_SLOT_DARK) else { assert false; return }
+        let .Some(edit) = jsdkt_node_bounds(sim, "jei.bm.grp.draft") else { assert false; return }
+        assert edit.x == well.x + JCS_WELL_EDIT_PAD_X
+        assert edit.y == well.y + JCS_WELL_EDIT_PAD_Y
+        assert edit.w == well.w - JCS_WELL_EDIT_PAD_X * 2.0f32 && edit.w > 0.0f32
+        assert edit.h == well.h - JCS_WELL_EDIT_PAD_Y * 2.0f32 && edit.h > 0.0f32
+        assert edit.x == std.f32.floor(edit.x) && edit.y == std.f32.floor(edit.y)
+        assert edit.w == std.f32.floor(edit.w) && edit.h == std.f32.floor(edit.h)
+        jp2_assert_ui_invariants(sim)
+    })
+
+    // 3. Edit-mode subset dropdown filter insets jei.edit.subsets.filter inside the SPR_SLOT_LIGHT well.
+    let s2: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move s2)
+    let dd: SubsetDropdownState = SubsetDropdownState.new()
+    let store: SubsetStore = SubsetStore.new()
+    SubsetDropdownState.add_mod(mut dd, "minecraft", "Minecraft", 10u32)
+    let _: bool = SubsetDropdownState.toggle_open(mut dd)
+    provide { marrow.SimHost(s2) } {
+        let _: SubsetDropdownAction = render_subset_dropdown_sdk(
+            kit_vanilla.VanillaTheme.light(), mut dd, mut store, marrow.rect(10.0f32, 50.0f32, 90.0f32, 18.0f32), 140.0f32,
+        )
+    }
+    std.sync.Shared.with_mutex<marrow.SimState, ()>(s2, |mut sim: marrow.SimState| {
+        let .Some(well) = jp2_find_slot_well_bounds(sim, theme.SPR_SLOT_LIGHT) else { assert false; return }
+        let .Some(edit) = jsdkt_node_bounds(sim, "jei.edit.subsets.filter") else { assert false; return }
+        assert edit.x == well.x + JCS_WELL_EDIT_PAD_X
+        assert edit.y == well.y + JCS_WELL_EDIT_PAD_Y
+        assert edit.w == well.w - JCS_WELL_EDIT_PAD_X * 2.0f32 && edit.w > 0.0f32
+        assert edit.h == well.h - JCS_WELL_EDIT_PAD_Y * 2.0f32 && edit.h > 0.0f32
+        assert edit.x == std.f32.floor(edit.x) && edit.y == std.f32.floor(edit.y)
+        assert edit.w == std.f32.floor(edit.w) && edit.h == std.f32.floor(edit.h)
+        jp2_assert_ui_invariants(sim)
+    })
+}

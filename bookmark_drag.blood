@@ -329,7 +329,7 @@ pub fn render_bookmark_group_bar_sdk(
             st.name_draft,
             ph,
             128u32,
-            top_r,
+            jcs_inset_well_edit_rect(top_r),
             marrow.EDIT_FLAG_BORDERLESS,
         )
         if res.changed {

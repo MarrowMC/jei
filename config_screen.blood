@@ -103,6 +103,35 @@ priv fn jcs_min_f32(a: f32, b: f32) -> f32 {
     if a <= b { a } else { b }
 }
 
+priv const JCS_WELL_EDIT_PAD_X: f32 = 3.0f32
+priv const JCS_WELL_EDIT_PAD_Y: f32 = 1.0f32
+
+/// Insets a 1 px `SPR_SLOT_*` recessed well rect for a borderless `Ui.text_edit`
+/// (whose internal `pad_x` is `0.0`), snapped to the integer pixel grid and clamped
+/// so narrow or short positive rects never collapse to zero or negative size.
+@budget(max_heap_allocs: 0)
+priv fn jcs_inset_well_edit_rect(well_r: marrow.Rect) -> marrow.Rect {
+    let sr: marrow.Rect = kit_vanilla.snap_rect(well_r)
+    let px: f32 = if sr.w > JCS_WELL_EDIT_PAD_X * 2.0f32 {
+        JCS_WELL_EDIT_PAD_X
+    } else if sr.w > 2.0f32 {
+        1.0f32
+    } else {
+        0.0f32
+    }
+    let py: f32 = if sr.h > JCS_WELL_EDIT_PAD_Y * 2.0f32 {
+        JCS_WELL_EDIT_PAD_Y
+    } else {
+        0.0f32
+    }
+    marrow.rect(
+        sr.x + px,
+        sr.y + py,
+        jcs_max_f32(sr.w - px * 2.0f32, 0.0f32),
+        jcs_max_f32(sr.h - py * 2.0f32, 0.0f32),
+    )
+}
+
 priv fn jcs_point_in_rect(px: f32, py: f32, r: marrow.Rect) -> bool {
     std.f32.is_finite(px)
         && std.f32.is_finite(py)

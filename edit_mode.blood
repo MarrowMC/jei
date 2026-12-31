@@ -502,7 +502,7 @@ pub fn render_subset_dropdown_sdk(
         st.filter_text,
         "Filter...",
         SUBSET_FILTER_MAX_BYTES,
-        filter_r,
+        jcs_inset_well_edit_rect(filter_r),
         marrow.EDIT_FLAG_BORDERLESS,
     )
     if fres.changed {
