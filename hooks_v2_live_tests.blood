@@ -426,7 +426,13 @@ test "jei_v2_live_delayed_hydration_dedup_search_and_reload" {
             s.assets.insert(mtag_h, move mtag)
         })
 
-        // Next on_client_tick detects late VCAT + .clot mount and auto-hydrates.
+        // Late VCAT + .clot mount stays deferred while no screen is open, then hydrates
+        // immediately on the next on_client_tick once a GUI screen opens.
+        on_world_load()
+        on_client_tick()
+        assert !jhk_inspect_live_hydration().vcat_loaded
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        marrow.sim_set_gui_screen(sim, true, 1u32)
         on_client_tick()
         let c1: JhkHwCounts = jhk_inspect_hw_counts()
         // 1,400 VCAT + 392 MCP1 subtypes + 9 unique modded entries = 1,801 (stone, water, laser_node block deduped).
@@ -2397,6 +2403,10 @@ test "recipes and tags from the game, the mod bundle and the server all load, an
         assert !jhk_inspect_has_recipe_id(9001u32)
         assert !jhk_inspect_tag_has(h_planks_tag, k_planks)
         assert jhk_inspect_tag_has(h_ingots_tag, k_iron)
+
+        // Open a GUI screen in-world so live-source reloads execute on demand.
+        on_world_load()
+        marrow.sim_set_gui_screen(sim, true, 1u32)
 
         // Corrupt vanilla MRC2/MTAG hex fails open without reload-looping or dropping .clot recipes.
         marrow.Save.cfg_set(JEI_CFG_VANILLA_MRC2_HEX, "zzzz")
@@ -6501,6 +6511,179 @@ test "jei_v2_panels_keep_off_the_reported_container" {
         on_hud_2d()
         let .Some(both_r) = jvl_t_find_excl_by_id(sim, "jei.overlay.excl") else { assert false; return }
         assert both_r.x >= 462.0f32
+        on_shutdown()
+    }
+}
+
+test "issue_56_defers_catalog_indexing_until_needed" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = jvl_t_make_sim()
+    defer marrow.sim_close(move sim)
+
+    let vcat_hex: str = prim.encode_hex_bytes(jvl_t_build_vcat_1400(false).view_of())
+    let vcat_hex2: str = prim.encode_hex_bytes(jvl_t_build_vcat_1400(true).view_of())
+    let mcnt: Vec<u8> = jvl_t_build_mod_mcnt()
+    let mrc2: Vec<u8> = jvl_t_build_mod_mrc2()
+    let mloc2: Vec<u8> = jvl_t_build_mloc2()
+    let van_mrc2: Vec<u8> = jvl_t_vanilla_mrc2()
+
+    provide { marrow.SimHost(sim) } {
+        reset_jei_live_state()
+        on_init()
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        assert !jhk_inspect_live_hydration().vcat_loaded
+
+        // 1. World join publishes VCAT + .clot sections with no GUI open: indexing stays deferred.
+        on_world_load()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+        marrow.sim_set_clot_section(sim, content.SECT_CONTENT_DEFS.to_u8(), move mcnt)
+        marrow.sim_set_clot_section(sim, content.SECT_RECIPE_GRAPH.to_u8(), move mrc2)
+        marrow.sim_set_clot_section(sim, content.SECT_LOCALIZATION.to_u8(), move mloc2)
+        let ti: u32 = 0u32
+        while ti < 3u32 {
+            on_client_tick()
+            on_hud_2d()
+            ti += 1u32
+        }
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        assert !jhk_inspect_live_hydration().vcat_loaded
+        assert !jei_hot_box_snapshot().assets_loaded
+
+        // 2. Pressing R, U, or T in 3D play (no screen open) does not trigger indexing.
+        let play_keys: [u32; 3] = [marrow.KEY_R, marrow.KEY_U, marrow.KEY_T]
+        let ki: u64 = 0u64
+        while ki < 3u64 {
+            marrow.sim_set_key(sim, play_keys[ki], true)
+            on_client_tick()
+            marrow.sim_advance_frame(sim)
+            marrow.sim_set_key(sim, play_keys[ki], false)
+            on_client_tick()
+            ki += 1u64
+        }
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        assert !jhk_inspect_live_hydration().vcat_loaded
+
+        // 3. Opening an inventory between ticks hydrates synchronously on the very first on_hud_2d
+        //    (same client_ticks) with complete catalog and recipes.
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_hud_2d()
+        assert jei_hot_box_snapshot().assets_loaded
+        assert jei_hot_box_snapshot().asset_loads == 2u32
+        assert jhk_inspect_live_hydration().vcat_loaded
+        let c1: JhkHwCounts = jhk_inspect_hw_counts()
+        assert c1.catalog_count == 1801u32
+        assert c1.recipe_count == 1533u32
+
+        // 4. /reload (new VCAT) while back in 3D play is deferred until the screen reopens.
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex2)
+        on_client_tick()
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 2u32
+        assert jhk_inspect_entry_info("minecraft:reloaded_gem") is .None
+
+        // Reopen on the same client_ticks (no extra on_client_tick needed): reloads cleanly.
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 3u32
+        let (dn2, dok2): (u32, bool) = jhk_inspect_catalog_dedup_ok()
+        assert dok2 && dn2 == 1802u32
+        assert jhk_inspect_entry_info("minecraft:reloaded_gem") is .Some(_)
+
+        // 5. Pack swap / S2C update while hidden marks stale without reloading; IPC hydrates on demand.
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        marrow.sim_push_packet(sim, marrow.channel_hash(JEI_SYNC_CHANNEL), 0u32, van_mrc2.view_of())
+        on_net_s2c()
+        on_client_tick()
+        on_hud_2d()
+        assert !jei_hot_box_snapshot().assets_loaded
+        assert jei_hot_box_snapshot().asset_loads == 3u32
+
+        marrow.Save.cfg_set(JEI_CFG_SHOW_RECIPES, "minecraft:oak_planks")
+        on_client_tick()
+        assert jei_hot_box_snapshot().assets_loaded
+        assert jei_hot_box_snapshot().asset_loads == 4u32
+
+        // Close any opened modal by toggling screen open -> closed -> open, then hide JEI with Ctrl+O.
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        on_client_tick()
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.key_mods = marrow.MOD_CTRL })
+        marrow.sim_set_key(sim, marrow.KEY_O, true)
+        on_client_tick()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_set_key(sim, marrow.KEY_O, false)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.key_mods = 0u8 })
+        on_client_tick()
+        assert !jei_load_live_snapshot().visible
+
+        // 6. While hidden with Ctrl+O on an open container screen, S2C stays deferred until R is pressed.
+        marrow.sim_push_packet(sim, marrow.channel_hash(JEI_SYNC_CHANNEL), 0u32, van_mrc2.view_of())
+        on_net_s2c()
+        on_client_tick()
+        on_hud_2d()
+        assert !jei_hot_box_snapshot().assets_loaded
+        assert jei_hot_box_snapshot().asset_loads == 4u32
+
+        marrow.sim_set_key(sim, marrow.KEY_R, true)
+        on_client_tick()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_set_key(sim, marrow.KEY_R, false)
+        on_client_tick()
+        assert jei_hot_box_snapshot().assets_loaded
+        assert jei_hot_box_snapshot().asset_loads == 5u32
+
+        // Restore visibility with Ctrl+O, then test disconnect + fresh on_world_load on same client_ticks.
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.key_mods = marrow.MOD_CTRL })
+        marrow.sim_set_key(sim, marrow.KEY_O, true)
+        on_client_tick()
+        marrow.sim_advance_frame(sim)
+        marrow.sim_set_key(sim, marrow.KEY_O, false)
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(sim, |mut s: marrow.SimState| { s.key_mods = 0u8 })
+        on_client_tick()
+        assert jei_load_live_snapshot().visible
+
+        // 7. Disconnect (save + stale world-render frames) + reconnect resets VCAT check;
+        //    rejoin stays deferred until the screen opens on the same client_ticks.
+        on_world_save()
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        on_world_render_instanced()
+        let fi: u64 = 0u64
+        while fi < JHK_WORLD_RENDER_STALE_FRAMES + 2u64 {
+            on_hud_2d()
+            fi += 1u64
+        }
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+        on_world_load()
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 5u32
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 6u32
+        assert jhk_inspect_hw_counts().catalog_count == 1801u32
+        assert jhk_inspect_entry_info("minecraft:reloaded_gem") is .None
+
+        // 8. Fresh-world on_world_load (no saved profile, clean box) also resets VCAT check
+        //    so a new VCAT published on the same client_ticks is picked up on screen open.
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        reset_jei_live_state()
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex)
+        on_init()
+        on_world_load()
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        marrow.sim_set_gui_screen(sim, false, 0u32)
+        marrow.Save.cfg_set(JEI_CFG_VCAT_HEX, vcat_hex2)
+        on_world_load()
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 1u32
+        marrow.sim_set_gui_screen(sim, true, 1u32)
+        on_hud_2d()
+        assert jei_hot_box_snapshot().asset_loads == 2u32
+        assert jhk_inspect_entry_info("minecraft:reloaded_gem") is .Some(_)
+
         on_shutdown()
     }
 }

@@ -140,6 +140,10 @@ test "jei_hw_init_populates_vanilla_and_datav2_without_wiping" {
         marrow.sim_push_packet(sim, marrow.channel_hash(JEI_SYNC_CHANNEL), 0u32, mrcp.view_of())
         on_net_s2c()
         on_hud_2d()
+        assert jhk_inspect_hw_counts().recipe_count == 1530u32
+        on_world_load()
+        marrow.sim_set_gui_screen(sim, true, 0u32)
+        on_hud_2d()
 
         let after: JhkHwCounts = jhk_inspect_hw_counts()
         assert after.catalog_count >= counts.catalog_count
