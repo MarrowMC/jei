@@ -2402,6 +2402,10 @@ priv fn jhk_check_live_sources_dirty(
     {
         return true
     }
+    if mtag_hex.is_empty() {
+        let rev: u64 = host_tag_revision()
+        return rev != 0u64 && rev != box_val.vanilla_mtag_hex_hash
+    }
     false
 }
 
@@ -4023,8 +4027,16 @@ priv fn jhk_populate_from_v2(
     if vanilla_mtag_hex.len() > 0u64 {
         meta.vanilla_mtag_hex_len = vanilla_mtag_hex.len()
         meta.vanilla_mtag_hex_hash = std.hash.xxh64(vanilla_mtag_hex, 0u64)
+    } else {
+        // Marrow v0.3.29 and newer: the tag revision stands in for the hex hash.
+        meta.vanilla_mtag_hex_hash = host_tag_revision()
+        meta.vanilla_mtag_hex_len = if meta.vanilla_mtag_hex_hash == 0u64 { 0u64 } else { 1u64 }
     }
-    let vanilla_mtag: Vec<u8> = jhk_decode_hex_cfg_blob(vanilla_mtag_hex, max_hex)
+    let vanilla_mtag: Vec<u8> = if vanilla_mtag_hex.is_empty() {
+        host_tag_table()
+    } else {
+        jhk_decode_hex_cfg_blob(vanilla_mtag_hex, max_hex)
+    }
     let vanilla_mtag_loaded: bool = false
     if vanilla_mtag.len() > 0u64 && datapack.verify_mtag(vanilla_mtag.view_of()) {
         let _: u32 = jei_load_mtag(mut st, vanilla_mtag.view_of(), JHK_COMMON_TAG_NAMES)

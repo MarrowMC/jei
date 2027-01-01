@@ -1,0 +1,74 @@
+namespace jei
+
+// Tag table from the typed `marrow.Data` tag API, for Marrow versions that no longer publish
+// `ui.vanilla_tags_mtag_hex` (v0.3.29 and newer).
+
+priv const HTT_HEADER_BYTES: u64 = 48u64
+priv const HTT_DEF_BYTES: u64 = 16u64
+priv const HTT_MAX_NAMES_BYTES: i64 = 1_048_576i64
+priv const HTT_MAX_MEMBERS: i64 = 262_144i64
+
+/// Returns a value that changes when the host's tags change, or `0` while the host has none yet.
+pub fn host_tag_revision() -> u64 needs { marrow.Data } {
+    let none: [u64; 0] = []
+    let planks: i64 = marrow.Data.tag_entries(marrow.TAG_KIND_ITEM, prim.id_hash_full("minecraft:planks"), mut none)
+    let logs: i64 = marrow.Data.tag_entries(marrow.TAG_KIND_ITEM, prim.id_hash_full("minecraft:logs"), mut none)
+    if planks <= 0i64 && logs <= 0i64 { return 0u64 }
+    let no_bytes: [u8; 0] = []
+    let names: i64 = marrow.Data.tag_ids(marrow.TAG_KIND_ITEM, mut no_bytes)
+    prim.id_hash_full("tags:${marrow.Data.data_revision()}:$planks:$logs:$names")
+}
+
+/// Builds an unnamed `MTAG` v1 table (block, item and fluid tags) from `Data.tag_ids` and
+/// `Data.tag_entries`. Empty while the host has no tags yet or when they change during the read.
+pub fn host_tag_table() -> Vec<u8> needs { marrow.Data } {
+    let out: Vec<u8> = Vec.new<u8>()
+    if host_tag_revision() == 0u64 { return out }
+    let hashes: Vec<u64> = Vec.new<u64>()
+    let lens: Vec<u32> = Vec.new<u32>()
+    let members: Vec<u64> = Vec.new<u64>()
+    let ends: [u32; 3] = [0u32; 3]
+    let kinds: [u8; 3] = [marrow.TAG_KIND_BLOCK, marrow.TAG_KIND_ITEM, marrow.TAG_KIND_FLUID]
+    for ki in 0u64..3u64 {
+        let no_bytes: [u8; 0] = []
+        let total: i64 = marrow.Data.tag_ids(kinds[ki], mut no_bytes)
+        if total < 0i64 || total > HTT_MAX_NAMES_BYTES { return out }
+        let names: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+        if total > 0i64 && marrow.Data.tag_ids(kinds[ki], mut names.view_of_mut()) != total { return out }
+        let tags: Vec<u64> = Vec.new<u64>()
+        let lines: Vec<str> = (std.text.from_utf8_slice(names.view_of()) ?? "").split("\n")
+        for li in 0u64..lines.len() {
+            if !lines[li].is_empty() { tags.push(prim.id_hash_full(lines[li])) }
+        }
+        std.slice.sort_u64(mut tags.view_of_mut())
+        for ti in 0u64..tags.len() {
+            if ti > 0u64 && tags[ti] == tags[ti - 1u64] { continue }
+            let none: [u64; 0] = []
+            let n: i64 = marrow.Data.tag_entries(kinds[ki], tags[ti], mut none)
+            if n < 0i64 || n > HTT_MAX_MEMBERS { return out }
+            let buf: Vec<u64> = Vec.filled<u64>(n.to_u64(), 0u64)
+            if n > 0i64 && marrow.Data.tag_entries(kinds[ki], tags[ti], mut buf.view_of_mut()) != n { return out }
+            for bi in 0u64..buf.len() { members.push(buf[bi]) }
+            hashes.push(tags[ti])
+            lens.push(n.to_u32())
+        }
+        ends[ki] = hashes.len().to_u32()
+    }
+    let mem_base: u64 = HTT_HEADER_BYTES + hashes.len() * HTT_DEF_BYTES
+    out = Vec.filled<u8>(mem_base + members.len() * 8u64, 0u8)
+    let head: [u32; 10] = [
+        0x4741_544Du32, 1u32, hashes.len().to_u32(), members.len().to_u32(),
+        0u32, ends[0u64], ends[1u64], ends[2u64], ends[2u64], ends[2u64]
+    ]
+    for hi in 0u64..10u64 { wire.put_u32_le(mut out.view_of_mut(), hi * 4u64, head[hi]) }
+    let m_off: u32 = 0u32
+    for i in 0u64..hashes.len() {
+        let off: u64 = HTT_HEADER_BYTES + i * HTT_DEF_BYTES
+        wire.put_u64_le(mut out.view_of_mut(), off, hashes[i])
+        wire.put_u32_le(mut out.view_of_mut(), off + 8u64, m_off)
+        wire.put_u32_le(mut out.view_of_mut(), off + 12u64, lens[i])
+        m_off += lens[i]
+    }
+    for i in 0u64..members.len() { wire.put_u64_le(mut out.view_of_mut(), mem_base + i * 8u64, members[i]) }
+    out
+}
