@@ -4,6 +4,7 @@ Package {
     unloaded: ["mods/jei/marrow.blood"]
     deps: [
         Dep { name: "prim", caps: [] },
+        Dep { name: "wire", caps: [] },
         Dep { name: "pack", caps: [] },
         Dep { name: "resource", caps: [] },
         Dep { name: "text", caps: [] },

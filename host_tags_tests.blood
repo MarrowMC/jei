@@ -1,0 +1,45 @@
+namespace jei
+
+test "host_tag_table_is_built_from_the_tag_api" {
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    let oak: u64 = prim.id_hash_full("minecraft:oak_planks")
+    let birch: u64 = prim.id_hash_full("minecraft:birch_planks")
+    let water: u64 = prim.id_hash_full("minecraft:water")
+    let planks: u64 = prim.id_hash_full("minecraft:planks")
+    provide { marrow.SimHost(sim) } {
+        // Without tags there is no table, so callers try again later.
+        assert host_tag_revision() == 0u64
+        assert host_tag_table().is_empty()
+
+        marrow.sim_add_named_tag(sim, marrow.TAG_KIND_BLOCK, "minecraft:planks", [oak])
+        marrow.sim_add_named_tag(sim, marrow.TAG_KIND_ITEM, "minecraft:planks", [oak, birch])
+        marrow.sim_add_named_tag(sim, marrow.TAG_KIND_ITEM, "minecraft:wooden_tool_materials", [birch])
+        marrow.sim_add_named_tag(sim, marrow.TAG_KIND_FLUID, "minecraft:water", [water])
+        let rev: u64 = host_tag_revision()
+        assert rev != 0u64
+        let raw: Vec<u8> = host_tag_table()
+        let v: [u8] = raw.view_of()
+        assert wire.get_u32_le(v, 0u64) == 0x4741_544Du32 && wire.get_u32_le(v, 4u64) == 1u32
+        assert wire.get_u32_le(v, 8u64) == 4u32 && wire.get_u32_le(v, 12u64) == 5u32
+        assert wire.get_u32_le(v, 16u64) == 0u32 && wire.get_u32_le(v, 20u64) == 1u32
+        assert wire.get_u32_le(v, 24u64) == 3u32 && wire.get_u32_le(v, 28u64) == 4u32
+        assert v.len() == 48u64 + 4u64 * 16u64 + 5u64 * 8u64
+        // Tags are sorted inside each kind.
+        assert wire.get_u64_le(v, 64u64) < wire.get_u64_le(v, 80u64)
+        let found: bool = false
+        for i in 1u64..3u64 {
+            if wire.get_u64_le(v, 48u64 + i * 16u64) == planks {
+                assert wire.get_u32_le(v, 60u64 + i * 16u64) == 2u32
+                found = true
+            }
+        }
+        assert found
+        assert datapack.verify_mtag(v)
+        assert datapack.tag_member_count(v, .Item, planks) == 2u32
+
+        // A new member gives a new revision.
+        marrow.sim_add_named_tag(sim, marrow.TAG_KIND_ITEM, "minecraft:planks", [prim.id_hash_full("minecraft:acacia_planks")])
+        assert host_tag_revision() != rev
+    }
+    marrow.sim_close(move sim)
+}
