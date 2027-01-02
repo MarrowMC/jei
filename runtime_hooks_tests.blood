@@ -804,10 +804,11 @@ test "jei_mcnt_populate_and_build_jei_clot" {
     // 1. Import signed MCNT v1 blob with items, deduplicated block item, fluid, and chemical.
     let mcnt: Vec<u8> = jh_test_build_sample_mcnt()
     let st: JeiRuntimeState = JeiRuntimeState.new()
-    assert jei_populate_catalog_from_mcnt(mut st, mcnt.view_of()) == 5u32
+    // Block-only `laser_connector` (no TBL_ITEM row) is skipped (#63).
+    assert jei_populate_catalog_from_mcnt(mut st, mcnt.view_of()) == 4u32
     jei_rebuild_catalog(mut st)
-    assert JeiCatalog.len(st.catalog) == 5u32
-    assert st.visible_rows.len() == 5u64
+    assert JeiCatalog.len(st.catalog) == 4u32
+    assert st.visible_rows.len() == 4u64
 
     let k_osm: u64 = content.CanonicalKey.item("mekanism", "osmium_ingot").id_hash
     let k_node: u64 = content.CanonicalKey.item("laserio", "laser_node").id_hash
@@ -819,16 +820,15 @@ test "jei_mcnt_populate_and_build_jei_clot" {
     assert st.catalog.entries[i_osm.to_u64()].mod_id == "mekanism"
     assert jei_catalog_kind(st, k_osm) == content.RES_KIND_ITEM
     assert jei_catalog_kind(st, k_node) == content.RES_KIND_ITEM
-    assert jei_catalog_kind(st, k_conn) == content.RES_KIND_BLOCK
     assert jei_catalog_kind(st, k_nutr) == content.RES_KIND_FLUID
     assert jei_catalog_kind(st, k_acid) == content.RES_KIND_CHEMICAL
     assert JeiCatalog.find_by_key(st.catalog, k_node) is .Some(_)
-    assert JeiCatalog.find_by_key(st.catalog, k_conn) is .Some(_)
+    assert JeiCatalog.find_by_key(st.catalog, k_conn) is .None
     assert JeiCatalog.find_by_key(st.catalog, k_nutr) is .Some(_)
     assert JeiCatalog.find_by_key(st.catalog, k_acid) is .Some(_)
 
     set_search_query(mut st, "@laserio")
-    assert st.visible_rows.len() == 2u64
+    assert st.visible_rows.len() == 1u64
 
     // Reject truncated, bad magic, bad stride, and tampered digest without modifying catalog.
     let empty_buf: [u8; 4] = [0x4Du8, 0x43u8, 0x4Eu8, 0x54u8]
@@ -842,7 +842,7 @@ test "jei_mcnt_populate_and_build_jei_clot" {
     let bad_digest: Vec<u8> = mcnt.clone()
     bad_digest[40u64] = bad_digest[40u64] ^ 0x01u8
     assert jei_populate_catalog_from_mcnt(mut st, bad_digest.view_of()) == 0u32
-    assert JeiCatalog.len(st.catalog) == 5u32
+    assert JeiCatalog.len(st.catalog) == 4u32
 
     // 2. Verify canonical build_jei_clot() determinism, pack.ClotBuilder header/BLAKE3, VFS, and inner MCNT v1.
     let clot_a: Vec<u8> = build_jei_clot()
@@ -1104,7 +1104,7 @@ test "jei_sdk_v2_zero_arg_hooks_lifecycle_under_simhost_v2" {
         on_init()
         let s0: JeiLiveSnapshot = jei_load_live_snapshot()
         assert s0.visible
-        assert s0.loaded_catalog_count == 5u32
+        assert s0.loaded_catalog_count == 4u32
         assert s0.loaded_recipe_count == JEI_VANILLA_ALL_COUNT.to_u32()
         assert s0.last_now_ms == 1500u64
         assert marrow.Save.cfg_get(JEI_CFG_VISIBLE, "") == "1"

@@ -120,7 +120,8 @@ test "jei_hw_init_populates_vanilla_and_datav2_without_wiping" {
         on_init()
 
         let counts: JhkHwCounts = jhk_inspect_hw_counts()
-        assert counts.catalog_count == base_catalog + 2u32
+        // Only TBL_ITEM is ingested; itemless TBL_BLOCK entries are skipped (#63).
+        assert counts.catalog_count == base_catalog + 1u32
         assert counts.visible_row_count == counts.catalog_count
         assert counts.category_count == JEI_TOTAL_CATEGORY_COUNT.to_u32()
         assert counts.category_count == 58u32
