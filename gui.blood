@@ -434,6 +434,12 @@ pub struct JeiRecipeModalView {
     pub energy_cost: i64
     /// Optional energy bar capacity in FE (`> 0` renders `mc_energy_bar` for machine tabs).
     pub energy_cap: i64
+    /// `true` when `energy_cost` is a per-tick rate rather than total recipe energy.
+    pub energy_per_tick: bool
+    /// Optional display-only energy unit label (`""` defaults to `"FE"`).
+    pub energy_unit: str
+    /// Bitmask of optional input slot indices (`bit i == 1` marks `inputs[i]` as optional).
+    pub input_optional_mask: u64
     /// `true` when this recipe is currently pinned as the favorite for its output.
     pub is_favorite: bool
     /// Whether the `[+]` transfer button is enabled for clicking.
@@ -503,6 +509,9 @@ pub fn JeiRecipeModalView.new() -> JeiRecipeModalView {
         process_ticks: 200u32
         energy_cost: 0i64
         energy_cap: 0i64
+        energy_per_tick: false
+        energy_unit: ""
+        input_optional_mask: 0u64
         is_favorite: false
         transfer_enabled: true
         transfer_missing: 0u32
@@ -2082,6 +2091,19 @@ priv fn jg_draw_recipe_slot(
     large_frame: bool,
     mut tip: JgTooltipDraft,
 ) -> u64 {
+    jg_draw_recipe_slot_opt(mut ctx, th, id, slot, r, large_frame, false, mut tip)
+}
+
+priv fn jg_draw_recipe_slot_opt(
+    mut ctx: ui.UiContext,
+    th: kit_vanilla.VanillaTheme,
+    id: str,
+    slot: JeiRecipeSlot,
+    r: marrow.Rect,
+    large_frame: bool,
+    is_optional: bool,
+    mut tip: JgTooltipDraft,
+) -> u64 {
     let sr: marrow.Rect = kit_vanilla.snap_rect(r)
     let out_loaded: bool = false
     let slot_r: marrow.Rect = if large_frame {
@@ -2123,6 +2145,11 @@ priv fn jg_draw_recipe_slot(
             ui.draw_text_shadow(mut ctx, "NC", slot_r.x + 2.0f32, slot_r.y + 1.0f32, 1.0f32, JG_COLOR_NC_TEXT)
         }
     }
+    if is_optional && slot.key != 0u64 {
+        let ox: f32 = if slot.reusable { slot_r.x + 10.0f32 } else { slot_r.x + 1.0f32 }
+        jg_fill(mut ctx, ox, slot_r.y + 1.0f32, 7.0f32, 8.0f32, JG_COLOR_GROUP_BADGE_BG)
+        ui.draw_text_shadow(mut ctx, "?", ox + 1.0f32, slot_r.y + 1.0f32, 1.0f32, 0xAAAAAAFFu32)
+    }
     if slot.chance_bps > 0u16 && slot.chance_bps < 10000u16 {
         let pct_str: str = jg_fmt_pct(slot.chance_bps)
         let pw: f32 = kit_vanilla.snap_px(ui.measure_text(pct_str, 1.0f32))
@@ -2141,7 +2168,15 @@ priv fn jg_draw_recipe_slot(
         } else {
             ""
         }
-        tip.line1 = if slot.reusable { "Catalyst (not consumed)" } else { "" }
+        tip.line1 = if slot.reusable && is_optional {
+            "Catalyst (not consumed, optional)"
+        } else if slot.reusable {
+            "Catalyst (not consumed)"
+        } else if is_optional {
+            "Optional"
+        } else {
+            ""
+        }
         tip.line2 = if slot.chance_bps > 0u16 && slot.chance_bps < 10000u16 {
             let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(24u64)
             b.push_str("Chance: ")
@@ -3181,7 +3216,11 @@ pub fn render_recipe_modal(
     } else if view.badges.len() > 0u64 {
         format_badge_list_line(view.badges.view_of())
     } else if view.energy_cost > 0i64 {
-        text.format_energy_fe(view.energy_cost)
+        if !view.energy_per_tick && (view.energy_unit.len() == 0u64 || view.energy_unit == "FE") {
+            text.format_energy_fe(view.energy_cost)
+        } else {
+            format_energy_badge_with_unit(view.energy_cost, view.energy_unit, view.energy_per_tick)
+        }
     } else {
         ""
     }
@@ -3272,7 +3311,8 @@ pub fn render_recipe_modal(
         let si: u64 = 0u64
         while si < auto_in_n.to_u64() {
             let c: layout.Rect = layout.grid_cell_rect(rx + auto_lay.in_grid_x.to_f32(), ry + auto_lay.in_grid_y.to_f32(), si.to_u32(), g_in_cols, kit_vanilla.SLOT_SIZE, kit_vanilla.SLOT_SIZE, 0.0f32, 0.0f32, 0.0f32)
-            let hk: u64 = jg_draw_recipe_slot(mut ctx, th, jg_fmt_id_u64("jei.recipe.in.", si), jg_get_recipe_slot(view.inputs, si), jg_to_mrect(c), false, mut tip)
+            let is_opt: bool = si < 64u64 && ((view.input_optional_mask >> si) & 1u64) != 0u64
+            let hk: u64 = jg_draw_recipe_slot_opt(mut ctx, th, jg_fmt_id_u64("jei.recipe.in.", si), jg_get_recipe_slot(view.inputs, si), jg_to_mrect(c), false, is_opt, mut tip)
             if hk != 0u64 { hovered_key = hk }
             si += 1u64
         }
@@ -3358,7 +3398,8 @@ pub fn render_recipe_modal(
             let si: u64 = 0u64
             while si < fc_in_n {
                 let c: layout.Rect = layout.grid_cell_rect(gx, slot_y, si.to_u32(), 2u32, kit_vanilla.SLOT_SIZE, kit_vanilla.SLOT_SIZE, 0.0f32, 0.0f32, 0.0f32)
-                let hk: u64 = jg_draw_recipe_slot(mut ctx, th, jg_fmt_id_u64("jei.recipe.in.", si), jg_get_recipe_slot(view.inputs, si), jg_to_mrect(c), false, mut tip)
+                let is_opt: bool = si < 64u64 && ((view.input_optional_mask >> si) & 1u64) != 0u64
+                let hk: u64 = jg_draw_recipe_slot_opt(mut ctx, th, jg_fmt_id_u64("jei.recipe.in.", si), jg_get_recipe_slot(view.inputs, si), jg_to_mrect(c), false, is_opt, mut tip)
                 if hk != 0u64 { hovered_key = hk }
                 si += 1u64
             }

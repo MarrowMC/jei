@@ -164,6 +164,10 @@ pub struct RecipeCategoryLayout {
     pub icon_key: u64
     /// `true` when this category was auto-generated for an unknown `recipe_type_hash`.
     pub is_generic: bool
+    /// `true` when this category was declared or overridden by an `MRCC` v1 metadata record.
+    pub is_mrcc: bool
+    /// Signed relative tab sort order (lower values sort first, including negative values; default `0`).
+    pub sort_order: i32
 }
 
 /// Full metadata and layout specification for one registered JEI recipe category.
@@ -176,6 +180,14 @@ pub struct RecipeCategorySpec {
     pub slug: str
     /// Human-readable category title (for example `"Alloy Smelting"` or `"Metallurgic Infusing"`).
     pub title: str
+    /// Optional `MLOC2` translation key declared by `MRCC` v1 (`""` when absent).
+    pub title_key: str
+    /// Optional untranslated fallback title used when `title_key` is missing from `MLOC2`.
+    pub fallback_title: str
+    /// Optional primary icon item, block, or texture identifier from `MRCC` v1 (`""` when absent).
+    pub icon_id: str
+    /// Optional display-only energy unit label from `MRCC` v1 (`""` defaults to `"FE"`).
+    pub energy_unit: str
     /// Compact 1-to-2-character fallback label rendered inside the `24x24` tab when no icon sprite loads.
     pub short_label: str
     /// Owning mod namespace (for example `"minecraft"`, `"enderio"`, `"mekanism"`, or `"custom"`).
@@ -277,29 +289,53 @@ pub struct AutoCategoryLayout {
     pub out_tank_y: u16
 }
 
+/// Per-ingredient metadata flag marking a non-consumed catalyst (`MRCP_ATOM_FLAG_CATALYST`).
+pub const JEI_IN_FLAG_CATALYST: u8 = 1u8 << 0u8
+
+/// Per-ingredient metadata flag marking an optional input slot (`MRCP_SLOT_FLAG_OPTIONAL`).
+pub const JEI_IN_FLAG_OPTIONAL: u8 = 1u8 << 1u8
+
+/// Sentinel resource-kind code indicating no typed `MRC2` kind was recorded for a slot.
+pub const JEI_MRCP_KIND_UNSET: u8 = 0xFFu8
+
 /// Per-recipe `MRCP` v2 category and badge metadata aligned index-for-index with `RecipeIndex.recipes`.
 @derive(Copy, Eq)
 pub struct RecipeMeta {
     /// Resolved canonical `xxh64("<ns>:<type>", 0)` recipe-type hash.
     pub cat_hash: u64
+    /// Compact `MRC2` 64-bit `recipe_id_hash` (`0` for signed blobs or non-`MRC2` recipes).
+    pub recipe_id_hash: u64
     /// Wire `craft.MRCP_TYPE_*` discriminant recorded in the source `MRC2` blob.
     pub recipe_type: u8
+    /// `true` when `RecipeDef.energy_cost` is per tick rather than total recipe energy.
+    pub energy_per_tick: bool
+    /// `true` when loaded from a compact 64-byte-header `MRC2` blob with typed resource kinds.
+    pub is_compact: bool
     /// Experience yield or cost scaled by `1000` (for example `350` = `0.35 XP`, `1000` = `1 XP`).
     pub experience_x1000: u32
-    /// Starting offset into `JeiRuntimeState.recipe_slot_hints` for per-ingredient `slot_idx` hints.
+    /// Starting offset into `JeiRuntimeState.recipe_slot_hints` (and parallel input kind/flag buffers).
     pub slot_hint_off: u32
     /// Number of per-ingredient `slot_idx` hints attached to this recipe (`0` when absent).
     pub slot_hint_len: u16
+    /// Starting offset into `JeiRuntimeState.recipe_out_kinds` and `recipe_out_chance_q16`.
+    pub out_meta_off: u32
+    /// Number of per-output typed metadata entries attached to this recipe (`0` when absent).
+    pub out_meta_len: u16
 }
 
 /// Returns an empty `RecipeMeta` entry (`cat_hash = 0`, no slot hints).
 pub fn RecipeMeta.empty() -> RecipeMeta {
     RecipeMeta {
         cat_hash: 0u64
+        recipe_id_hash: 0u64
         recipe_type: craft.MRCP_TYPE_CUSTOM
+        energy_per_tick: false
+        is_compact: false
         experience_x1000: 0u32
         slot_hint_off: 0u32
         slot_hint_len: 0u16
+        out_meta_off: 0u32
+        out_meta_len: 0u16
     }
 }
 
@@ -768,6 +804,8 @@ priv fn jcat_make_layout(
         transfer_grid_h: tx_h
         icon_key: icon_key
         is_generic: style == .GenericAuto
+        is_mrcc: false
+        sort_order: 0i32
     }
 }
 
@@ -836,6 +874,10 @@ priv fn jcat_reg_builtin(
         id: names.id.clone()
         slug: names.slug.clone()
         title: names.title.clone()
+        title_key: ""
+        fallback_title: ""
+        icon_id: ""
+        energy_unit: ""
         short_label: names.short_label.clone()
         mod_id: names.mod_id.clone()
         layout: lay
@@ -1077,6 +1119,10 @@ priv fn jcat_reg_ext_sized(
         id: names.id.clone()
         slug: names.slug.clone()
         title: names.title.clone()
+        title_key: ""
+        fallback_title: ""
+        icon_id: ""
+        energy_unit: ""
         short_label: names.short_label.clone()
         mod_id: names.mod_id.clone()
         layout: lay
@@ -1510,6 +1556,30 @@ pub fn RecipeCategoryRegistry.canonical_type_hash(reg: RecipeCategoryRegistry, t
     }
 }
 
+/// Returns the signed relative tab `sort_order` for `type_hash` (`0` when absent). Zero heap allocations.
+@budget(max_heap_allocs: 0)
+pub fn RecipeCategoryRegistry.sort_order(reg: RecipeCategoryRegistry, type_hash: u64) -> i32 {
+    match RecipeCategoryRegistry.lookup_layout(reg, type_hash) {
+        .Some(lay) => lay.sort_order
+        .None => 0i32
+    }
+}
+
+/// Returns the display-only energy unit label for `type_hash`, defaulting to `"FE"` when unset or absent.
+pub fn RecipeCategoryRegistry.energy_unit(reg: RecipeCategoryRegistry, type_hash: u64) -> str {
+    match RecipeCategoryRegistry.lookup_index(reg, type_hash) {
+        .Some(idx) => {
+            let iu: u64 = idx.to_u64()
+            if iu < reg.specs.len() && reg.specs[iu].energy_unit.len() > 0u64 {
+                reg.specs[iu].energy_unit.clone()
+            } else {
+                "FE"
+            }
+        }
+        .None => "FE"
+    }
+}
+
 /// Copies dense category indices runnable on workstation `catalyst_key` into `out` and
 /// returns the total number written (clamped to `out.len()`). Zero heap allocations.
 @budget(max_heap_allocs: 0)
@@ -1774,8 +1844,9 @@ priv fn jcat_category_lang_keys(id: str) -> Vec<str> {
     out
 }
 
-/// Updates titles and short tab labels of auto-generated generic categories using standard
-/// category translation keys in an `MLOC` v2 table. Returns the number of categories updated.
+/// Updates titles and short tab labels of `MRCC` categories (via their declared `title_key`,
+/// falling back to `fallback_title`) and auto-generated generic categories (via standard
+/// category translation keys) in an `MLOC` v2 table. Returns the number of categories updated.
 pub fn RecipeCategoryRegistry.localize_generic_from_mloc(
     mut reg: RecipeCategoryRegistry,
     mloc_raw: [u8],
@@ -1794,7 +1865,23 @@ pub fn RecipeCategoryRegistry.localize_generic_from_mloc(
     let i: u64 = 0u64
     let n: u64 = reg.specs.len()
     while i < n {
-        if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
+        if reg.specs[i].title_key.len() > 0u64 {
+            let tk: str = reg.specs[i].title_key.clone()
+            let hit: bool = false
+            if jh_lookup_mloc_key(reader_opt, mloc_raw, is_dp_mloc, eff_loc, tk) is .Some(val) {
+                if val.len() > 0u64 {
+                    reg.specs[i].short_label = jcat_short_from_title(val)
+                    reg.specs[i].title = move val
+                    updated += 1u32
+                    hit = true
+                }
+            }
+            if !hit && reg.specs[i].fallback_title.len() > 0u64 {
+                let fb: str = reg.specs[i].fallback_title.clone()
+                reg.specs[i].short_label = jcat_short_from_title(fb)
+                reg.specs[i].title = move fb
+            }
+        } else if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
             let keys: Vec<str> = jcat_category_lang_keys(reg.specs[i].id)
             let ki: u64 = 0u64
             while ki < keys.len() {
@@ -1824,7 +1911,7 @@ pub fn RecipeCategoryRegistry.refresh_generic_machines(
     let i: u64 = 0u64
     let n: u64 = reg.layouts.len()
     while i < n {
-        if reg.layouts[i].is_generic && reg.layouts[i].icon_key == 0u64 {
+        if reg.layouts[i].is_generic && !reg.layouts[i].is_mrcc && reg.layouts[i].icon_key == 0u64 {
             let th: u64 = reg.specs[i].type_hash
             jcat_name_after_machine(mut reg, catalog, catalog_keys, th)
         }
@@ -1960,7 +2047,7 @@ pub fn RecipeCategoryRegistry.ensure_generic_category(
 
     if RecipeCategoryRegistry.lookup_index(reg, eff_hash) is .Some(idx) {
         let iu: u64 = idx.to_u64()
-        if iu < reg.layouts.len() && reg.layouts[iu].is_generic {
+        if iu < reg.layouts.len() && (reg.layouts[iu].is_generic || reg.layouts[iu].is_mrcc) {
             let lay: RecipeCategoryLayout = reg.layouts[iu]
             lay.in_slots = jcat_max_u8(lay.in_slots, in_u8)
             lay.out_slots = jcat_max_u8(lay.out_slots, out_u8)
@@ -1971,32 +2058,36 @@ pub fn RecipeCategoryRegistry.ensure_generic_category(
             if has_chem_out && lay.out_chem_tanks == 0u8 { lay.out_chem_tanks = 1u8 }
             if has_xp { lay.has_xp = true }
             if has_chance { lay.has_chance = true }
-            if lay.in_slots > 0u8 { lay.supports_transfer = true }
-            let auto: AutoCategoryLayout = compute_auto_category_layout(
-                lay.in_slots.to_u16(),
-                lay.out_slots.to_u16(),
-                AutoLayoutFlags {
-                    has_energy: lay.has_energy_bar
-                    has_in_tank: lay.in_fluid_tanks > 0u8 || lay.in_chem_tanks > 0u8
-                    has_out_tank: lay.out_fluid_tanks > 0u8 || lay.out_chem_tanks > 0u8
-                },
-            )
-            lay.canvas_w = auto.canvas_w
-            lay.canvas_h = auto.canvas_h
-            lay.in_cols = auto.in_cols
-            lay.in_rows = auto.in_rows
-            lay.out_cols = auto.out_cols
-            lay.out_rows = auto.out_rows
-            if lay.in_chem_tanks > 0u8 || lay.out_chem_tanks > 0u8 {
-                lay.kind = .Chemical
-                lay.gui_category = .Chemical
-            } else if lay.in_fluid_tanks > 0u8 || lay.out_fluid_tanks > 0u8 {
-                lay.kind = .Fluid
-                lay.gui_category = .Fluid
+            if lay.in_slots > 0u8 && lay.style != .Fuel { lay.supports_transfer = true }
+            if lay.style != .CraftingGrid && lay.style != .Smelting && lay.style != .Fuel {
+                let auto: AutoCategoryLayout = compute_auto_category_layout(
+                    lay.in_slots.to_u16(),
+                    lay.out_slots.to_u16(),
+                    AutoLayoutFlags {
+                        has_energy: lay.has_energy_bar
+                        has_in_tank: lay.in_fluid_tanks > 0u8 || lay.in_chem_tanks > 0u8
+                        has_out_tank: lay.out_fluid_tanks > 0u8 || lay.out_chem_tanks > 0u8
+                    },
+                )
+                lay.canvas_w = auto.canvas_w
+                lay.canvas_h = auto.canvas_h
+                lay.in_cols = auto.in_cols
+                lay.in_rows = auto.in_rows
+                lay.out_cols = auto.out_cols
+                lay.out_rows = auto.out_rows
+            }
+            if lay.is_generic || lay.style == .GenericAuto || lay.style == .Machine || lay.style == .FluidMachine || lay.style == .ChemicalMachine {
+                if lay.in_chem_tanks > 0u8 || lay.out_chem_tanks > 0u8 {
+                    lay.kind = .Chemical
+                    lay.gui_category = .Chemical
+                } else if (lay.in_fluid_tanks > 0u8 || lay.out_fluid_tanks > 0u8) && lay.style != .ChemicalMachine {
+                    lay.kind = .Fluid
+                    lay.gui_category = .Fluid
+                }
             }
             reg.layouts[iu] = lay
             reg.specs[iu].layout = lay
-            if recipe_name_hint.len() > 0u64 && jcat_is_hex_fallback_id(reg.specs[iu].id) {
+            if lay.is_generic && !lay.is_mrcc && recipe_name_hint.len() > 0u64 && jcat_is_hex_fallback_id(reg.specs[iu].id) {
                 let (nid, nslug, ntitle, nmod): (str, str, str, str) = jcat_derive_generic_names(eff_hash, recipe_name_hint)
                 if !jcat_is_hex_fallback_id(nid) {
                     reg.specs[iu].id = move nid
@@ -2058,6 +2149,10 @@ pub fn RecipeCategoryRegistry.ensure_generic_category(
         id: move id_s
         slug: move slug_s
         title: move title_s
+        title_key: ""
+        fallback_title: ""
+        icon_id: ""
+        energy_unit: ""
         short_label: move short_s
         mod_id: move mod_s
         layout: lay
@@ -2089,7 +2184,7 @@ priv fn jcat_name_after_machine(
 ) {
     let .Some(ci) = jcat_find_linear(reg, type_hash) else { return }
     let cu: u64 = ci.to_u64()
-    if !reg.layouts[cu].is_generic || reg.layouts[cu].icon_key != 0u64 { return }
+    if !reg.layouts[cu].is_generic || reg.layouts[cu].is_mrcc || reg.layouts[cu].icon_key != 0u64 { return }
     let .Some(mi) = JeiCatalog.find_by_key(catalog, type_hash) else { return }
     let kind: u8 = jcat_kind_of(catalog, catalog_keys, type_hash)
     if kind != content.RES_KIND_ITEM && kind != content.RES_KIND_BLOCK { return }
@@ -2101,8 +2196,401 @@ priv fn jcat_name_after_machine(
     }
 }
 
-/// Scans every recipe in a validated `craft.MrcpView` (`MRC2`) section and auto-registers a
-/// generic fallback category for every unknown `cat_hash`. Returns the count created.
+priv fn jcat_str_from_utf8_bytes(b: [u8]) -> str {
+    if b.len() == 0u64 || !std.bytes.is_valid_utf8(b) {
+        ""
+    } else {
+        std.text.from_utf8_lossy(b)
+    }
+}
+
+priv fn jcat_ascii_eq_ci(a: [u8], b: str) -> bool {
+    let bb: [u8] = b
+    if a.len() != bb.len() {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if prim.ascii_lower_byte(a[i]) != prim.ascii_lower_byte(bb[i]) {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Maps an `MRCC` v1 `layout` hint string to JEI's `(CategoryLayoutStyle, RecipeCategoryKind, JeiGuiCategory)`.
+priv fn jcat_parse_mrcc_layout(hint: [u8]) -> (CategoryLayoutStyle, RecipeCategoryKind, JeiGuiCategory) {
+    if hint.len() == 0u64 {
+        return (.GenericAuto, .Custom, .Fluid)
+    }
+    if jcat_ascii_eq_ci(hint, "crafting")
+        || jcat_ascii_eq_ci(hint, "crafting_grid")
+        || jcat_ascii_eq_ci(hint, "crafting_3x3")
+        || jcat_ascii_eq_ci(hint, "grid")
+    {
+        return (.CraftingGrid, .Crafting, .Crafting)
+    }
+    if jcat_ascii_eq_ci(hint, "smelting")
+        || jcat_ascii_eq_ci(hint, "furnace")
+        || jcat_ascii_eq_ci(hint, "cooking")
+        || jcat_ascii_eq_ci(hint, "blasting")
+        || jcat_ascii_eq_ci(hint, "smoking")
+        || jcat_ascii_eq_ci(hint, "campfire")
+    {
+        return (.Smelting, .Smelting, .Smelting)
+    }
+    if jcat_ascii_eq_ci(hint, "fuel") || jcat_ascii_eq_ci(hint, "burn") {
+        return (.Fuel, .Fuel, .Fuel)
+    }
+    if jcat_ascii_eq_ci(hint, "smithing") {
+        return (.Smithing, .Smithing, .Crafting)
+    }
+    if jcat_ascii_eq_ci(hint, "brewing") {
+        return (.Brewing, .Brewing, .Fluid)
+    }
+    if jcat_ascii_eq_ci(hint, "stonecutting") {
+        return (.Stonecutting, .Custom, .Crafting)
+    }
+    if jcat_ascii_eq_ci(hint, "anvil") {
+        return (.Anvil, .Custom, .Crafting)
+    }
+    if jcat_ascii_eq_ci(hint, "processing")
+        || jcat_ascii_eq_ci(hint, "machine")
+        || jcat_ascii_eq_ci(hint, "item_processing")
+        || jcat_ascii_eq_ci(hint, "crushing")
+        || jcat_ascii_eq_ci(hint, "milling")
+        || jcat_ascii_eq_ci(hint, "alloying")
+    {
+        return (.Machine, .Custom, .Fluid)
+    }
+    if jcat_ascii_eq_ci(hint, "fluid")
+        || jcat_ascii_eq_ci(hint, "fluid_processing")
+        || jcat_ascii_eq_ci(hint, "fluid_machine")
+        || jcat_ascii_eq_ci(hint, "casting")
+        || jcat_ascii_eq_ci(hint, "mixing")
+    {
+        return (.FluidMachine, .Fluid, .Fluid)
+    }
+    if jcat_ascii_eq_ci(hint, "chemical")
+        || jcat_ascii_eq_ci(hint, "chemical_processing")
+        || jcat_ascii_eq_ci(hint, "chemical_machine")
+        || jcat_ascii_eq_ci(hint, "gas")
+        || jcat_ascii_eq_ci(hint, "gas_processing")
+        || jcat_ascii_eq_ci(hint, "infusing")
+    {
+        return (.ChemicalMachine, .Chemical, .Chemical)
+    }
+    if jcat_ascii_eq_ci(hint, "tank")
+        || jcat_ascii_eq_ci(hint, "fluid_tank")
+        || jcat_ascii_eq_ci(hint, "fill_drain")
+    {
+        return (.Tank, .Fluid, .Fluid)
+    }
+    if jcat_ascii_eq_ci(hint, "world")
+        || jcat_ascii_eq_ci(hint, "world_interaction")
+        || jcat_ascii_eq_ci(hint, "in_world")
+    {
+        return (.WorldInteraction, .Custom, .Fluid)
+    }
+    (.GenericAuto, .Custom, .Fluid)
+}
+
+priv fn jcat_derive_mrcc_id_parts(type_hash: u64, id_raw: [u8]) -> (str, str, str, str) {
+    let id_s: str = jcat_str_from_utf8_bytes(id_raw)
+    if id_s.len() == 0u64 {
+        return jcat_derive_generic_names(type_hash, "")
+    }
+    let colon: u64 = id_raw.len()
+    let i: u64 = 0u64
+    while i < id_raw.len() {
+        if id_raw[i] == ':' {
+            colon = i
+            break
+        }
+        i += 1u64
+    }
+    let mod_s: str = if colon > 0u64 && colon < id_raw.len() {
+        let s: str = jcat_sanitize_slug(id_raw[0u64..colon])
+        if s.len() > 0u64 { move s } else { "custom" }
+    } else {
+        "custom"
+    }
+    let path_title: str = if colon > 0u64 && colon + 1u64 < id_raw.len() {
+        jcat_title_case_bytes(id_raw[colon + 1u64..id_raw.len()])
+    } else {
+        jcat_title_case_bytes(id_raw)
+    }
+    let title_s: str = if path_title.len() > 0u64 {
+        move path_title
+    } else {
+        id_s.clone()
+    }
+    let slug_s: str = jcat_sanitize_slug(id_raw)
+    let eff_slug: str = if slug_s.len() > 0u64 {
+        move slug_s
+    } else {
+        let (_, fs, _, _): (str, str, str, str) = jcat_derive_generic_names(type_hash, "")
+        move fs
+    }
+    (move id_s, move eff_slug, move title_s, move mod_s)
+}
+
+priv fn jcat_find_canonical_index(reg: RecipeCategoryRegistry, type_hash: u64) -> Option<u32> {
+    let i: u64 = 0u64
+    let n: u64 = reg.layouts.len()
+    while i < n {
+        if reg.layouts[i].type_hash == type_hash {
+            return .Some(i.to_u32())
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn jcat_mrcp_kind_to_res_kind(
+    kind: craft.MrcpResourceKind,
+    is_compact: bool,
+    key: u64,
+    catalog: JeiCatalog,
+    catalog_keys: [content.CanonicalKey],
+) -> u8 {
+    match kind {
+        .Fluid => content.RES_KIND_FLUID
+        .Chemical => content.RES_KIND_CHEMICAL
+        .Tag => content.RES_KIND_ITEM
+        .Custom => content.RES_KIND_ITEM
+        .Item => if is_compact {
+            content.RES_KIND_ITEM
+        } else {
+            jcat_kind_of(catalog, catalog_keys, key)
+        }
+    }
+}
+
+priv fn jcat_mark_catalyst_slot(mut reg: RecipeCategoryRegistry, cat_idx: u32) {
+    let cu: u64 = cat_idx.to_u64()
+    if cu < reg.layouts.len() && (reg.layouts[cu].is_generic || reg.layouts[cu].is_mrcc) {
+        if !reg.layouts[cu].has_catalyst_slot {
+            reg.layouts[cu].has_catalyst_slot = true
+            reg.specs[cu].layout.has_catalyst_slot = true
+        }
+    }
+}
+
+/// Ingests all trailing `MRCC` v1 category metadata records (titles, `title_key`, icons, layout
+/// hints, display-only `energy_unit`, signed `sort_order`, ordered workstations, and aliases)
+/// from a validated `craft.MrcpView`. Returns the number of newly created categories.
+pub fn RecipeCategoryRegistry.register_mrcc_categories(
+    mut reg: RecipeCategoryRegistry,
+    view: craft.MrcpView,
+    raw: [u8],
+) -> u32 {
+    let cat_cnt: u32 = craft.MrcpView.category_count(view)
+    if cat_cnt == 0u32 {
+        return 0u32
+    }
+    let created: u32 = 0u32
+    let ci: u32 = 0u32
+    while ci < cat_cnt {
+        if craft.MrcpView.category_at(view, raw, ci) is .Some(cat) {
+            if cat.type_hash != 0u64 {
+                let id_b: [u8] = craft.MrcpView.category_id_bytes(view, raw, ci)
+                let tk_s: str = jcat_str_from_utf8_bytes(craft.MrcpView.category_title_key_bytes(view, raw, ci))
+                let title_raw_s: str = jcat_str_from_utf8_bytes(craft.MrcpView.category_title_bytes(view, raw, ci))
+                let icon_s: str = jcat_str_from_utf8_bytes(craft.MrcpView.category_icon_bytes(view, raw, ci))
+                let lay_b: [u8] = craft.MrcpView.category_layout_bytes(view, raw, ci)
+                let unit_s: str = jcat_str_from_utf8_bytes(craft.MrcpView.category_energy_unit_bytes(view, raw, ci))
+                let (id_s, slug_s, id_title_s, mod_s): (str, str, str, str) = jcat_derive_mrcc_id_parts(cat.type_hash, id_b)
+                let fb_title: str = if title_raw_s.len() > 0u64 { title_raw_s.clone() } else { id_title_s }
+                let icon_key: u64 = if cat.icon_hash != 0u64 {
+                    cat.icon_hash
+                } else if icon_s.len() > 0u64 {
+                    content.canonical_parse_hash(icon_s)
+                } else {
+                    0u64
+                }
+                let (style, kind, gui_cat): (CategoryLayoutStyle, RecipeCategoryKind, JeiGuiCategory) =
+                    jcat_parse_mrcc_layout(lay_b)
+                let has_lay_hint: bool = lay_b.len() > 0u64
+
+                match jcat_find_canonical_index(reg, cat.type_hash) {
+                    .Some(existing) => {
+                        let eu: u64 = existing.to_u64()
+                        let lay: RecipeCategoryLayout = reg.layouts[eu]
+                        let was_dynamic: bool = lay.is_generic || lay.is_mrcc
+                        if was_dynamic {
+                            reg.specs[eu].id = move id_s
+                            reg.specs[eu].slug = move slug_s
+                            reg.specs[eu].mod_id = move mod_s
+                            reg.specs[eu].short_label = jcat_short_from_title(fb_title)
+                            reg.specs[eu].title = fb_title.clone()
+                            reg.specs[eu].fallback_title = move fb_title
+                            reg.specs[eu].title_key = move tk_s
+                            if has_lay_hint {
+                                lay.style = style
+                                lay.kind = kind
+                                lay.gui_category = gui_cat
+                                if style == .CraftingGrid || style == .Smelting {
+                                    lay.canvas_w = 116u16
+                                    lay.canvas_h = 54u16
+                                } else if style == .Fuel {
+                                    lay.canvas_w = 96u16
+                                    lay.canvas_h = 34u16
+                                }
+                                if style == .Smelting || style == .Fuel {
+                                    lay.has_flame = true
+                                }
+                            }
+                            if icon_key != 0u64 { lay.icon_key = icon_key }
+                            if icon_s.len() > 0u64 { reg.specs[eu].icon_id = move icon_s }
+                            reg.specs[eu].energy_unit = move unit_s
+                            lay.is_generic = false
+                            lay.is_mrcc = true
+                            lay.sort_order = cat.sort_order
+                        } else {
+                            // Built-in category: keep curated defaults unless explicitly supplied by MRCC.
+                            if title_raw_s.len() > 0u64 {
+                                reg.specs[eu].short_label = jcat_short_from_title(title_raw_s)
+                                reg.specs[eu].title = title_raw_s.clone()
+                                reg.specs[eu].fallback_title = move title_raw_s
+                            } else if tk_s.len() > 0u64 && reg.specs[eu].fallback_title.len() == 0u64 {
+                                reg.specs[eu].fallback_title = reg.specs[eu].title.clone()
+                            }
+                            if tk_s.len() > 0u64 { reg.specs[eu].title_key = move tk_s }
+                            if has_lay_hint && style != .GenericAuto {
+                                lay.style = style
+                                lay.kind = kind
+                                lay.gui_category = gui_cat
+                            }
+                            if icon_key != 0u64 { lay.icon_key = icon_key }
+                            if icon_s.len() > 0u64 { reg.specs[eu].icon_id = move icon_s }
+                            if unit_s.len() > 0u64 { reg.specs[eu].energy_unit = move unit_s }
+                            lay.sort_order = cat.sort_order
+                        }
+                        reg.layouts[eu] = lay
+                        reg.specs[eu].layout = lay
+                        reg.dirty = true
+                    }
+                    .None => {
+                        let (tx_w, tx_h): (u8, u8) = if style == .CraftingGrid {
+                            (3u8, 3u8)
+                        } else if style == .Smithing {
+                            (3u8, 1u8)
+                        } else if style == .Brewing || style == .Anvil {
+                            (2u8, 1u8)
+                        } else if style == .Smelting || style == .Stonecutting {
+                            (1u8, 1u8)
+                        } else {
+                            (0u8, 0u8)
+                        }
+                        let (ic, ir, ins): (u8, u8, u8) = if style == .CraftingGrid {
+                            (3u8, 3u8, 9u8)
+                        } else if style == .Smelting {
+                            (1u8, 2u8, 2u8)
+                        } else if style == .Fuel {
+                            (1u8, 1u8, 1u8)
+                        } else if style == .Smithing {
+                            (3u8, 1u8, 3u8)
+                        } else if style == .Brewing || style == .Anvil {
+                            (2u8, 1u8, 2u8)
+                        } else {
+                            (0u8, 0u8, 0u8)
+                        }
+                        let (oc, or_, outs): (u8, u8, u8) = if style == .Fuel {
+                            (0u8, 0u8, 0u8)
+                        } else if style == .CraftingGrid || style == .Smelting || style == .Smithing || style == .Brewing || style == .Anvil || style == .Stonecutting {
+                            (1u8, 1u8, 1u8)
+                        } else {
+                            (0u8, 0u8, 0u8)
+                        }
+                        let lay: RecipeCategoryLayout = jcat_make_layout(
+                            cat.type_hash,
+                            kind,
+                            gui_cat,
+                            style,
+                            ic,
+                            ir,
+                            ins,
+                            oc,
+                            or_,
+                            outs,
+                            0u8,
+                            0u8,
+                            0u8,
+                            0u8,
+                            false,
+                            style == .Smelting || style == .Fuel,
+                            style == .Anvil,
+                            false,
+                            false,
+                            style != .Fuel && ins > 0u8,
+                            tx_w,
+                            tx_h,
+                            "",
+                        )
+                        lay.icon_key = icon_key
+                        lay.is_generic = false
+                        lay.is_mrcc = true
+                        lay.sort_order = cat.sort_order
+                        let short_s: str = jcat_short_from_title(fb_title)
+                        let spec: RecipeCategorySpec = RecipeCategorySpec {
+                            type_hash: cat.type_hash
+                            id: move id_s
+                            slug: move slug_s
+                            title: fb_title.clone()
+                            title_key: move tk_s
+                            fallback_title: move fb_title
+                            icon_id: move icon_s
+                            energy_unit: move unit_s
+                            short_label: move short_s
+                            mod_id: move mod_s
+                            layout: lay
+                        }
+                        let new_idx: u32 = RecipeCategoryRegistry.register(mut reg, move spec)
+                        // If this canonical hash previously existed as an alias, redirect it to the new entry.
+                        let ai0: u64 = 0u64
+                        while ai0 < reg.alias_hashes.len() {
+                            if reg.alias_hashes[ai0] == cat.type_hash {
+                                reg.alias_targets[ai0] = new_idx
+                            }
+                            ai0 += 1u64
+                        }
+                        created += 1u32
+                    }
+                }
+
+                // Register ordered workstations (first workstation also fills icon_key when unset).
+                let wi: u16 = 0u16
+                while wi < cat.workstation_count {
+                    if craft.MrcpView.category_workstation_at(view, raw, ci, wi) is .Some(ws_key) {
+                        let _: bool = RecipeCategoryRegistry.add_catalyst(mut reg, cat.type_hash, ws_key)
+                    }
+                    wi += 1u16
+                }
+
+                // Register alias recipe type hashes pointing to this canonical category.
+                let ai: u16 = 0u16
+                while ai < cat.alias_count {
+                    if craft.MrcpView.category_alias_at(view, raw, ci, ai) is .Some(alias_h) {
+                        let _: bool = RecipeCategoryRegistry.add_alias(mut reg, alias_h, cat.type_hash)
+                    }
+                    ai += 1u16
+                }
+            }
+        }
+        ci += 1u32
+    }
+    if reg.dirty {
+        RecipeCategoryRegistry.build(mut reg)
+    }
+    created
+}
+
+/// Ingests any trailing `MRCC` v1 category metadata from a validated `craft.MrcpView` (`MRC2`)
+/// section, then scans every recipe with typed `MrcpView` accessors to expand dynamic layouts
+/// and auto-register a generic fallback category for every unknown `cat_hash`.
+/// Returns the count of newly created categories.
 pub fn RecipeCategoryRegistry.register_from_mrcp(
     mut reg: RecipeCategoryRegistry,
     view: craft.MrcpView,
@@ -2110,8 +2598,9 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
     catalog: JeiCatalog,
     catalog_keys: [content.CanonicalKey],
 ) -> u32 {
+    let created: u32 = RecipeCategoryRegistry.register_mrcc_categories(mut reg, view, raw)
+    let is_compact: bool = craft.MrcpView.is_compact(view)
     let cnt: u32 = craft.MrcpView.recipe_count(view)
-    let created: u32 = 0u32
     let ri: u32 = 0u32
     while ri < cnt {
         if craft.MrcpView.recipe_at(view, raw, ri) is .Some(rec) {
@@ -2120,34 +2609,49 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
             let has_fout: bool = false
             let has_cin: bool = false
             let has_cout: bool = false
+            let has_cat: bool = false
             let item_ins: u16 = 0u16
             let item_outs: u16 = 0u16
             let ii: u32 = 0u32
             while ii < rec.in_len.to_u32() {
-                if craft.MrcpView.ingredient_at(view, raw, rec.in_off + ii) is .Some(ing) {
-                    let k: u8 = if ing.is_tag {
-                        content.RES_KIND_ITEM
-                    } else {
-                        jcat_kind_of(catalog, catalog_keys, ing.key_or_tag)
+                let slot_idx: u32 = rec.in_off + ii
+                let alt_cnt: u16 = craft.MrcpView.ingredient_alt_count(view, raw, slot_idx)
+                let slot_is_fluid: bool = false
+                let slot_is_chem: bool = false
+                let slot_is_item: bool = false
+                let ai: u16 = 0u16
+                let scan_n: u16 = if alt_cnt > 0u16 { alt_cnt } else { 1u16 }
+                while ai < scan_n {
+                    if craft.MrcpView.ingredient_alt_typed_at(view, raw, slot_idx, ai) is .Some(ing) {
+                        if ing.is_catalyst {
+                            has_cat = true
+                        }
+                        let k: u8 = jcat_mrcp_kind_to_res_kind(ing.kind, is_compact, ing.key_or_tag, catalog, catalog_keys)
+                        if k == content.RES_KIND_FLUID {
+                            slot_is_fluid = true
+                        } else if k == content.RES_KIND_CHEMICAL {
+                            slot_is_chem = true
+                        } else {
+                            slot_is_item = true
+                        }
                     }
-                    if k == content.RES_KIND_FLUID {
-                        has_fin = true
-                    } else if k == content.RES_KIND_CHEMICAL {
-                        has_cin = true
-                    } else {
-                        item_ins += 1u16
-                    }
+                    ai += 1u16
                 }
+                if slot_is_fluid { has_fin = true }
+                if slot_is_chem { has_cin = true }
+                if slot_is_item { item_ins += 1u16 }
                 ii += 1u32
             }
             let has_chance: bool = false
             let oi: u32 = 0u32
             while oi < rec.out_len.to_u32() {
-                if craft.MrcpView.output_at(view, raw, rec.out_off + oi) is .Some(o) {
-                    if o.chance_bps > 0u16 && o.chance_bps < craft.CHANCE_FULL_BPS {
+                if craft.MrcpView.output_typed_at(view, raw, rec.out_off + oi) is .Some(o) {
+                    if (o.chance_q16 > 0u16 && o.chance_q16 < datapack.CHANCE_FULL_Q16)
+                        || (o.chance_bps > 0u16 && o.chance_bps < craft.CHANCE_FULL_BPS)
+                    {
                         has_chance = true
                     }
-                    let k: u8 = jcat_kind_of(catalog, catalog_keys, o.key)
+                    let k: u8 = jcat_mrcp_kind_to_res_kind(o.kind, is_compact, o.key, catalog, catalog_keys)
                     if k == content.RES_KIND_FLUID {
                         has_fout = true
                     } else if k == content.RES_KIND_CHEMICAL {
@@ -2161,25 +2665,25 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
             let nb: [u8] = craft.MrcpView.recipe_name_bytes(view, raw, ri)
             let hint: str = if nb.len() > 0u64 && std.bytes.is_valid_utf8(nb) {
                 std.text.from_utf8_lossy(nb)
-            } else if craft.MrcpView.is_compact(view) && jcat_needs_type_hint(reg, th) {
-                match datapack.mrcp2_recipe_at(raw, ri) {
-                    .Some(drec) => match datapack.mrcp2_payload(raw, drec) {
-                        .Some(pl) => jcat_extract_payload_type(pl),
-                        .None => "",
-                    },
-                    .None => "",
+            } else if is_compact && jcat_needs_type_hint(reg, th) {
+                let pl: [u8] = craft.MrcpView.recipe_payload_bytes(view, raw, ri)
+                if pl.len() > 0u64 {
+                    jcat_extract_payload_type(pl)
+                } else {
+                    ""
                 }
             } else {
                 ""
             }
-            let (_, is_new): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
+            let has_energy: bool = rec.energy_cost > 0i64 || craft.MrcpView.recipe_is_energy_per_tick(view, raw, ri)
+            let (cidx, is_new): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
                 mut reg,
                 th,
                 hint,
                 item_ins,
                 item_outs,
                 GenericCategoryFeatures {
-                    has_energy: rec.energy_cost > 0i64
+                    has_energy: has_energy
                     has_fluid_in: has_fin
                     has_fluid_out: has_fout
                     has_chem_in: has_cin
@@ -2188,6 +2692,9 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
                     has_chance: has_chance
                 },
             )
+            if has_cat {
+                jcat_mark_catalyst_slot(mut reg, cidx)
+            }
             jcat_name_after_machine(mut reg, catalog, catalog_keys, th)
             if is_new {
                 created += 1u32
@@ -2201,8 +2708,9 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
     created
 }
 
-/// Scans every recipe in a validated `datapack` 64-byte-header `MRC2` buffer and auto-registers
-/// a generic fallback category for every unknown `type_hash`. Returns the count created.
+/// Ingests any trailing `MRCC` v1 category metadata and scans every recipe in a validated
+/// `datapack` 64-byte-header `MRC2` buffer, auto-registering a generic fallback category for
+/// every unknown `type_hash`. Returns the count of newly created categories.
 pub fn RecipeCategoryRegistry.register_from_datapack_mrcp2(
     mut reg: RecipeCategoryRegistry,
     raw: [u8],
@@ -2210,24 +2718,47 @@ pub fn RecipeCategoryRegistry.register_from_datapack_mrcp2(
     if !datapack.verify_mrcp2(raw) {
         return 0u32
     }
+    let created: u32 = match craft.MrcpView.open_compact(raw) {
+        .Ok(view) => RecipeCategoryRegistry.register_mrcc_categories(mut reg, view, raw)
+        .Err(_) => 0u32
+    }
     let cnt: u32 = datapack.mrcp2_recipe_count(raw)
-    let created: u32 = 0u32
     let ri: u32 = 0u32
     while ri < cnt {
         if datapack.mrcp2_recipe_at(raw, ri) is .Some(rec) {
             let th: u64 = resolve_datapack_type_hash(rec.type_hash, rec.kind)
             let has_fin: bool = false
             let has_fout: bool = false
+            let has_cin: bool = false
+            let has_cout: bool = false
+            let has_cat: bool = false
             let item_ins: u16 = 0u16
             let item_outs: u16 = 0u16
             let si: u32 = 0u32
             while si < rec.in_len.to_u32() {
                 if datapack.mrcp2_slot_at(raw, rec.in_off + si) is .Some(sl) {
-                    if sl.atom_len > 0u16 {
-                        if datapack.mrcp2_atom_at(raw, sl.atom_off) is .Some(atom) {
-                            if atom.kind == 2u8 { has_fin = true } else { item_ins += 1u16 }
+                    let slot_is_fluid: bool = false
+                    let slot_is_chem: bool = false
+                    let slot_is_item: bool = false
+                    let ai: u32 = 0u32
+                    while ai < sl.atom_len.to_u32() {
+                        if datapack.mrcp2_atom_at(raw, sl.atom_off + ai) is .Some(atom) {
+                            if (atom.flags & datapack.ATOM_FLAG_CATALYST) != 0u8 {
+                                has_cat = true
+                            }
+                            if atom.kind == 2u8 {
+                                slot_is_fluid = true
+                            } else if atom.kind == 4u8 {
+                                slot_is_chem = true
+                            } else {
+                                slot_is_item = true
+                            }
                         }
+                        ai += 1u32
                     }
+                    if slot_is_fluid { has_fin = true }
+                    if slot_is_chem { has_cin = true }
+                    if slot_is_item { item_ins += 1u16 }
                 }
                 si += 1u32
             }
@@ -2238,7 +2769,13 @@ pub fn RecipeCategoryRegistry.register_from_datapack_mrcp2(
                     if o.chance_q16 > 0u16 && o.chance_q16 < datapack.CHANCE_FULL_Q16 {
                         has_chance = true
                     }
-                    if o.kind == 2u8 { has_fout = true } else { item_outs += 1u16 }
+                    if o.kind == 2u8 {
+                        has_fout = true
+                    } else if o.kind == 4u8 {
+                        has_cout = true
+                    } else {
+                        item_outs += 1u16
+                    }
                 }
                 oi += 1u32
             }
@@ -2250,22 +2787,26 @@ pub fn RecipeCategoryRegistry.register_from_datapack_mrcp2(
             } else {
                 ""
             }
-            let (_, is_new): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
+            let has_energy: bool = rec.energy_cost > 0u32 || (rec.flags & datapack.REC_FLAG_ENERGY_PER_TICK) != 0u8
+            let (cidx, is_new): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
                 mut reg,
                 th,
                 hint,
                 item_ins,
                 item_outs,
                 GenericCategoryFeatures {
-                    has_energy: rec.energy_cost > 0u32
+                    has_energy: has_energy
                     has_fluid_in: has_fin
                     has_fluid_out: has_fout
-                    has_chem_in: false
-                    has_chem_out: false
+                    has_chem_in: has_cin
+                    has_chem_out: has_cout
                     has_xp: rec.exp_bits != 0u32
                     has_chance: has_chance
                 },
             )
+            if has_cat {
+                jcat_mark_catalyst_slot(mut reg, cidx)
+            }
             if is_new {
                 created += 1u32
             }
@@ -2356,24 +2897,45 @@ pub fn collect_non_empty_category_tabs(
         i += 1u64
     }
 
-    let tabs: Vec<JeiCategoryTab> = Vec.new<JeiCategoryTab>()
+    let active: Vec<u64> = Vec.new<u64>()
     let ci: u64 = 0u64
     while ci < n_specs {
         if counts[ci] > 0u32 {
-            let lay: RecipeCategoryLayout = reg.layouts[ci]
-            tabs.push(JeiCategoryTab {
-                type_hash: lay.type_hash
-                slug: reg.specs[ci].slug.clone()
-                title: reg.specs[ci].title.clone()
-                short_label: reg.specs[ci].short_label.clone()
-                gui_category: lay.gui_category
-                recipe_count: counts[ci]
-                first_recipe_pos: first_pos[ci]
-                icon_key: lay.icon_key
-                is_generic: lay.is_generic
-            })
+            active.push(ci)
         }
         ci += 1u64
+    }
+    // Stable insertion sort by signed `sort_order` ascending (ties keep registry order).
+    let si: u64 = 1u64
+    while si < active.len() {
+        let cur: u64 = active[si]
+        let cur_ord: i32 = reg.layouts[cur].sort_order
+        let j: u64 = si
+        while j > 0u64 && cur_ord < reg.layouts[active[j - 1u64]].sort_order {
+            active[j] = active[j - 1u64]
+            j -= 1u64
+        }
+        active[j] = cur
+        si += 1u64
+    }
+
+    let tabs: Vec<JeiCategoryTab> = Vec.with_capacity<JeiCategoryTab>(active.len() + extra_hashes.len())
+    let ai: u64 = 0u64
+    while ai < active.len() {
+        let idx: u64 = active[ai]
+        let lay: RecipeCategoryLayout = reg.layouts[idx]
+        tabs.push(JeiCategoryTab {
+            type_hash: lay.type_hash
+            slug: reg.specs[idx].slug.clone()
+            title: reg.specs[idx].title.clone()
+            short_label: reg.specs[idx].short_label.clone()
+            gui_category: lay.gui_category
+            recipe_count: counts[idx]
+            first_recipe_pos: first_pos[idx]
+            icon_key: lay.icon_key
+            is_generic: lay.is_generic
+        })
+        ai += 1u64
     }
 
     let ei: u64 = 0u64
@@ -2496,15 +3058,27 @@ pub fn format_u64_grouped(n: u64) -> str {
     jcat_utf8(b)
 }
 
-/// Formats an exact Forge Energy badge (for example `6400` -> `"6,400 FE"`). Returns `""` when `<= 0`.
-pub fn format_energy_badge(energy_fe: i64) -> str {
-    if energy_fe <= 0i64 {
+/// Formats an exact energy badge using `unit` (defaulting to `"FE"` when empty) and appending
+/// `"/t"` when `per_tick` is `true` (for example `32, "EU", true` -> `"32 EU/t"`).
+/// Returns `""` when `energy <= 0`.
+pub fn format_energy_badge_with_unit(energy: i64, unit: str, per_tick: bool) -> str {
+    if energy <= 0i64 {
         return ""
     }
-    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64)
-    jcat_push_u64_grouped(mut b, energy_fe.to_u64())
-    b.push_str(" FE")
+    let eff_unit: str = if unit.len() > 0u64 { unit } else { "FE" }
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(32u64 + eff_unit.len())
+    jcat_push_u64_grouped(mut b, energy.to_u64())
+    b.push_byte(' ')
+    b.push_str(eff_unit)
+    if per_tick {
+        b.push_str("/t")
+    }
     jcat_utf8(b)
+}
+
+/// Formats an exact Forge Energy badge (for example `6400` -> `"6,400 FE"`). Returns `""` when `<= 0`.
+pub fn format_energy_badge(energy_fe: i64) -> str {
+    format_energy_badge_with_unit(energy_fe, "FE", false)
 }
 
 /// Formats an exact processing duration badge in ticks and seconds at 20 TPS.
@@ -2604,9 +3178,35 @@ pub fn format_chemical_badge(label: str, amount_mb: i64) -> str {
 }
 
 /// Builds exact structured and formatted `RecipeBadges` from a recipe's payload fields and
-/// parallel `(slot, content.RES_KIND_*)` slices.
+/// parallel `(slot, content.RES_KIND_*)` slices, using total `"FE"` for the energy badge.
 pub fn build_recipe_badges(
     energy_fe: i64,
+    duration_ticks: u32,
+    experience_x1000: u32,
+    ins: [JeiRecipeSlot],
+    in_kinds: [u8],
+    outs: [JeiRecipeSlot],
+    out_kinds: [u8],
+) -> RecipeBadges {
+    build_recipe_badges_with_energy(
+        energy_fe,
+        "FE",
+        false,
+        duration_ticks,
+        experience_x1000,
+        ins,
+        in_kinds,
+        outs,
+        out_kinds,
+    )
+}
+
+/// Builds exact structured and formatted `RecipeBadges` using a category's display-only
+/// `energy_unit` (defaulting to `"FE"` when empty) and `energy_per_tick` rate flag.
+pub fn build_recipe_badges_with_energy(
+    energy_fe: i64,
+    energy_unit: str,
+    energy_per_tick: bool,
     duration_ticks: u32,
     experience_x1000: u32,
     ins: [JeiRecipeSlot],
@@ -2619,7 +3219,7 @@ pub fn build_recipe_badges(
     badges.duration_ticks = duration_ticks
     badges.experience_x1000 = experience_x1000
 
-    let fe_s: str = format_energy_badge(energy_fe)
+    let fe_s: str = format_energy_badge_with_unit(energy_fe, energy_unit, energy_per_tick)
     if fe_s.len() > 0u64 {
         badges.items.push(move fe_s)
     }
