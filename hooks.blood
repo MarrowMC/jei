@@ -4092,9 +4092,41 @@ priv fn jhk_populate_from_v2(
         }
     }
 
+    if eff_mloc_view.len() == 0u64 {
+        jhk_localize_generic_categories_from_assets(mut st.categories)
+    }
+
     jhk_sort_catalog_default(mut st)
     jei_rebuild_catalog(mut st)
     meta
+}
+
+priv fn jhk_localize_generic_categories_from_assets(
+    mut reg: RecipeCategoryRegistry,
+) needs { marrow.Assets } {
+    let lbuf: [u8; 256] = [0u8; 256]
+    let i: u64 = 0u64
+    let n: u64 = reg.specs.len()
+    while i < n {
+        if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
+            let keys: Vec<str> = jcat_category_lang_keys(reg.specs[i].id)
+            let ki: u64 = 0u64
+            while ki < keys.len() {
+                let ln: u32 = marrow.Assets.localize(content.id_hash_full(keys[ki]), mut lbuf)
+                if ln > 0u32 {
+                    let cap: u64 = if ln.to_u64() > 256u64 { 256u64 } else { ln.to_u64() }
+                    if std.bytes.is_valid_utf8(lbuf[0u64..cap]) {
+                        let val: str = std.text.from_utf8_lossy(lbuf[0u64..cap])
+                        reg.specs[i].short_label = jcat_short_from_title(val)
+                        reg.specs[i].title = move val
+                        break
+                    }
+                }
+                ki += 1u64
+            }
+        }
+        i += 1u64
+    }
 }
 
 priv fn jhk_release_falling_keys(mut st: JeiRuntimeState, falling: u16, mods: u8, screen_open: bool) {

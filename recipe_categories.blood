@@ -860,6 +860,16 @@ priv fn jcat_register_vanilla(mut reg: RecipeCategoryRegistry) {
     let craft_h: u64 = content.canonical_parse_hash("minecraft:crafting")
     let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_shaped"), craft_h)
     let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_shapeless"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_transmute"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_dye"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_imbue"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("minecraft:crafting_decorated_pot"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:custom_crafting"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:crafting_shaped_exact"), craft_h)
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:tag_smelting"), content.canonical_parse_hash("minecraft:smelting"))
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:tag_blasting"), content.canonical_parse_hash("minecraft:blasting"))
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:custom_brewing"), content.canonical_parse_hash("minecraft:brewing"))
+    let _: bool = RecipeCategoryRegistry.add_alias(mut reg, content.canonical_parse_hash("marrow:custom_smithing"), content.canonical_parse_hash("minecraft:smithing_transform"))
 }
 
 priv fn jcat_register_enderio(mut reg: RecipeCategoryRegistry) {
@@ -1666,6 +1676,162 @@ priv fn jcat_title_case_bytes(raw: [u8]) -> str {
     jcat_utf8(b)
 }
 
+priv fn jcat_is_ascii_alnum(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+priv fn jcat_is_hex_fallback_id(id: str) -> bool {
+    id.contains(":type_")
+}
+
+priv fn jcat_needs_type_hint(reg: RecipeCategoryRegistry, type_hash: u64) -> bool {
+    let eff: u64 = if type_hash == 0u64 { prim.id_hash_full("marrow:custom") } else { type_hash }
+    match RecipeCategoryRegistry.lookup_index(reg, eff) {
+        .None => true,
+        .Some(idx) => {
+            let iu: u64 = idx.to_u64()
+            iu < reg.layouts.len() && reg.layouts[iu].is_generic && jcat_is_hex_fallback_id(reg.specs[iu].id)
+        },
+    }
+}
+
+/// Extracts the top-level `"type"` resource ID (for example `"farmersdelight:cooking"`) from a
+/// compact `MRC2` preserved JSON payload, returning `""` when absent, malformed, or oversized.
+priv fn jcat_extract_payload_type(payload: [u8]) -> str {
+    if payload.len() < 10u64 || !std.bytes.is_valid_utf8(payload) {
+        return ""
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(payload)
+    let ty_opt: Option<std.json.Cursor> = try {
+        root.opt_field("type")?
+    } catch {
+        std.json.Bad { .. } => return "",
+    }
+    let .Some(tc) = ty_opt else { return "" }
+    let ty_s: str = try {
+        tc.as_str()?
+    } catch {
+        std.json.Bad { .. } => return "",
+    }
+    let tb: [u8] = ty_s
+    if tb.len() < 3u64 || tb.len() > 256u64 {
+        return ""
+    }
+    let colon: u64 = tb.len()
+    let i: u64 = 0u64
+    while i < tb.len() {
+        if tb[i] == ':' {
+            if colon < tb.len() { return "" }
+            colon = i
+        }
+        i += 1u64
+    }
+    if colon == 0u64 || colon + 1u64 >= tb.len() {
+        return ""
+    }
+    ty_s.clone()
+}
+
+/// Returns candidate `MLOC` translation keys for a generic category ID `"<ns>:<path>"`.
+priv fn jcat_category_lang_keys(id: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    if jcat_is_hex_fallback_id(id) {
+        return out
+    }
+    let raw: [u8] = id
+    let colon: u64 = raw.len()
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if raw[i] == ':' {
+            colon = i
+            break
+        }
+        i += 1u64
+    }
+    if colon == 0u64 || colon + 1u64 >= raw.len() {
+        return out
+    }
+    let ns: str = std.text.from_utf8_lossy(raw[0u64..colon])
+    let pb: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len() - colon)
+    let j: u64 = colon + 1u64
+    while j < raw.len() {
+        let c: u8 = raw[j]
+        pb.push_byte(if c == '/' { '.' } else { c })
+        j += 1u64
+    }
+    let path: str = jcat_utf8(pb)
+    if ns.len() == 0u64 || path.len() == 0u64 {
+        return out
+    }
+    out.push("jei.${ns}.${path}")
+    out.push("jei.category.${ns}.${path}")
+    out.push("gui.${ns}.jei.${path}")
+    out.push("emi.category.${ns}.${path}")
+    out.push("category.${ns}.${path}")
+    out.push("recipe_type.${ns}.${path}")
+    out.push("container.${ns}.${path}")
+    out.push("${ns}.jei.${path}")
+    out
+}
+
+/// Updates titles and short tab labels of auto-generated generic categories using standard
+/// category translation keys in an `MLOC` v2 table. Returns the number of categories updated.
+pub fn RecipeCategoryRegistry.localize_generic_from_mloc(
+    mut reg: RecipeCategoryRegistry,
+    mloc_raw: [u8],
+    locale: str,
+) -> u32 {
+    if mloc_raw.len() == 0u64 {
+        return 0u32
+    }
+    let reader_opt: Option<text.Mloc2Reader> = text.Mloc2Reader.open(mloc_raw)
+    let is_dp_mloc: bool = (reader_opt is .None) && datapack.verify_mloc2(mloc_raw)
+    if (reader_opt is .None) && !is_dp_mloc {
+        return 0u32
+    }
+    let eff_loc: str = if locale.len() > 0u64 { locale } else { text.MLOC2_DEFAULT_LOCALE }
+    let updated: u32 = 0u32
+    let i: u64 = 0u64
+    let n: u64 = reg.specs.len()
+    while i < n {
+        if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
+            let keys: Vec<str> = jcat_category_lang_keys(reg.specs[i].id)
+            let ki: u64 = 0u64
+            while ki < keys.len() {
+                if jh_lookup_mloc_key(reader_opt, mloc_raw, is_dp_mloc, eff_loc, keys[ki]) is .Some(val) {
+                    if val.len() > 0u64 {
+                        reg.specs[i].short_label = jcat_short_from_title(val)
+                        reg.specs[i].title = move val
+                        updated += 1u32
+                        break
+                    }
+                }
+                ki += 1u64
+            }
+        }
+        i += 1u64
+    }
+    updated
+}
+
+/// Re-checks auto-generated generic categories that still lack a tab icon against `catalog`,
+/// adopting any matching item or block with the same canonical ID hash as catalyst, icon, and title.
+pub fn RecipeCategoryRegistry.refresh_generic_machines(
+    mut reg: RecipeCategoryRegistry,
+    catalog: JeiCatalog,
+    catalog_keys: [content.CanonicalKey],
+) {
+    let i: u64 = 0u64
+    let n: u64 = reg.layouts.len()
+    while i < n {
+        if reg.layouts[i].is_generic && reg.layouts[i].icon_key == 0u64 {
+            let th: u64 = reg.specs[i].type_hash
+            jcat_name_after_machine(mut reg, catalog, catalog_keys, th)
+        }
+        i += 1u64
+    }
+}
+
 priv fn jcat_short_from_title(title: str) -> str {
     let raw: [u8] = title
     let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2u64)
@@ -1675,7 +1841,9 @@ priv fn jcat_short_from_title(title: str) -> str {
         let c: u8 = raw[i]
         if c == ' ' || c == ':' || c == '_' || c == '-' {
             take_next = true
-        } else if take_next {
+        } else if c == '#' {
+            take_next = false
+        } else if take_next && jcat_is_ascii_alnum(c) {
             b.push_byte(prim.ascii_upper_byte(c))
             take_next = false
         }
@@ -1722,9 +1890,11 @@ priv fn jcat_derive_generic_names(type_hash: u64, hint: str) -> (str, str, str, 
     ]
     let hex_s: str = prim.encode_hex_bytes(tag_bytes)
 
-    if colon > 0u64 && colon + 1u64 < raw.len() && slash > colon + 1u64 && slash < raw.len() {
+    let is_exact_type_id: bool = colon > 0u64 && colon + 1u64 < raw.len() && prim.id_hash_full(hint) == type_hash
+    if is_exact_type_id || (colon > 0u64 && colon + 1u64 < raw.len() && slash > colon + 1u64 && slash < raw.len()) {
         let ns_s: str = jcat_sanitize_slug(raw[0u64..colon])
-        let ty_bytes: [u8] = raw[colon + 1u64..slash]
+        let ty_end: u64 = if is_exact_type_id { raw.len() } else { slash }
+        let ty_bytes: [u8] = raw[colon + 1u64..ty_end]
         let ty_title: str = jcat_title_case_bytes(ty_bytes)
         let ns_title: str = jcat_title_case_bytes(raw[0u64..colon])
         if ns_s.len() > 0u64 && ty_title.len() > 0u64 {
@@ -1826,6 +1996,18 @@ pub fn RecipeCategoryRegistry.ensure_generic_category(
             }
             reg.layouts[iu] = lay
             reg.specs[iu].layout = lay
+            if recipe_name_hint.len() > 0u64 && jcat_is_hex_fallback_id(reg.specs[iu].id) {
+                let (nid, nslug, ntitle, nmod): (str, str, str, str) = jcat_derive_generic_names(eff_hash, recipe_name_hint)
+                if !jcat_is_hex_fallback_id(nid) {
+                    reg.specs[iu].id = move nid
+                    reg.specs[iu].slug = move nslug
+                    reg.specs[iu].mod_id = move nmod
+                    if lay.icon_key == 0u64 {
+                        reg.specs[iu].short_label = jcat_short_from_title(ntitle)
+                        reg.specs[iu].title = move ntitle
+                    }
+                }
+            }
         }
         return (idx, false)
     }
@@ -1979,6 +2161,14 @@ pub fn RecipeCategoryRegistry.register_from_mrcp(
             let nb: [u8] = craft.MrcpView.recipe_name_bytes(view, raw, ri)
             let hint: str = if nb.len() > 0u64 && std.bytes.is_valid_utf8(nb) {
                 std.text.from_utf8_lossy(nb)
+            } else if craft.MrcpView.is_compact(view) && jcat_needs_type_hint(reg, th) {
+                match datapack.mrcp2_recipe_at(raw, ri) {
+                    .Some(drec) => match datapack.mrcp2_payload(raw, drec) {
+                        .Some(pl) => jcat_extract_payload_type(pl),
+                        .None => "",
+                    },
+                    .None => "",
+                }
             } else {
                 ""
             }
@@ -2052,10 +2242,18 @@ pub fn RecipeCategoryRegistry.register_from_datapack_mrcp2(
                 }
                 oi += 1u32
             }
+            let hint: str = if jcat_needs_type_hint(reg, th) {
+                match datapack.mrcp2_payload(raw, rec) {
+                    .Some(pl) => jcat_extract_payload_type(pl),
+                    .None => "",
+                }
+            } else {
+                ""
+            }
             let (_, is_new): (u32, bool) = RecipeCategoryRegistry.ensure_generic_category(
                 mut reg,
                 th,
-                "",
+                hint,
                 item_ins,
                 item_outs,
                 GenericCategoryFeatures {
