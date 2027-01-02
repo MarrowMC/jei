@@ -3374,7 +3374,6 @@ priv fn jhk_populate_catalog_from_datav2_and_vanilla(
     // `canonical_hash` (not raw `read_bin_subtable` / `content_defs` / `recipe_graph` blobs).
     // Enumerate every dense `MCNT` block/item/fluid/chemical hash exposed by `Data.canonical_hash`.
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_ITEM.to_u8(), content.RES_KIND_ITEM, "Item")
-    jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_BLOCK.to_u8(), content.RES_KIND_BLOCK, "Block")
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_FLUID.to_u8(), content.RES_KIND_FLUID, "Fluid")
     jhk_scan_datav2_table(mut st, mut seen, vanilla_map, content.TBL_CHEMICAL.to_u8(), content.RES_KIND_CHEMICAL, "Chemical")
 
@@ -3441,7 +3440,6 @@ priv fn jhk_mcnt_has_entries(mcnt: [u8]) -> bool {
     match content.ContentPackView.open(mcnt) {
         .Ok(cv) => {
             let total_defs: u32 = content.ContentPackView.count(cv, content.TBL_ITEM)
-                + content.ContentPackView.count(cv, content.TBL_BLOCK)
                 + content.ContentPackView.count(cv, content.TBL_FLUID)
                 + content.ContentPackView.count(cv, content.TBL_CHEMICAL)
             total_defs > 0u32
@@ -3842,7 +3840,6 @@ priv fn jhk_scan_datav2_only(mut st: JeiRuntimeState) needs { marrow.Data } {
     }
     let empty_vmap: Map<u64, str> = Map.new<u64, str>()
     jhk_scan_datav2_table(mut st, mut seen, empty_vmap, content.TBL_ITEM.to_u8(), content.RES_KIND_ITEM, "Item")
-    jhk_scan_datav2_table(mut st, mut seen, empty_vmap, content.TBL_BLOCK.to_u8(), content.RES_KIND_BLOCK, "Block")
     jhk_scan_datav2_table(mut st, mut seen, empty_vmap, content.TBL_FLUID.to_u8(), content.RES_KIND_FLUID, "Fluid")
     jhk_scan_datav2_table(mut st, mut seen, empty_vmap, content.TBL_CHEMICAL.to_u8(), content.RES_KIND_CHEMICAL, "Chemical")
 }
@@ -3979,6 +3976,7 @@ priv fn jhk_populate_from_v2(
     }
 
     jhk_dedup_and_sync_catalog(mut st)
+    let _: u32 = jhk_hide_items_without_client_def(mut st)
     if clot_mloc.len() > 0u64 {
         jhk_apply_mloc_overrides(mut st, clot_mloc.view_of(), loc)
     }
@@ -4099,6 +4097,184 @@ priv fn jhk_populate_from_v2(
     jhk_sort_catalog_default(mut st)
     jei_rebuild_catalog(mut st)
     meta
+}
+
+/// Parses a `marrow.Data.list_data_resources(DATA_DOMAIN_CLIENT, "items", ".json", ...)` listing
+/// (`"<ns>:items/<path>.json\t<stack_depth>\n"`) into a map from `content.id_hash_full("<ns>:<path>")`
+/// to its positive resource-pack stack depth. Malformed lines are skipped.
+pub fn jei_parse_client_item_def_listing(raw: [u8]) -> Map<u64, u32> {
+    let out: Map<u64, u32> = Map.new<u64, u32>()
+    let n: u64 = raw.len()
+    let pos: u64 = 0u64
+    while pos < n {
+        let nl: u64 = pos
+        while nl < n && raw[nl] != '\n' {
+            nl += 1u64
+        }
+        let end: u64 = if nl > pos && raw[nl - 1u64] == '\r' { nl - 1u64 } else { nl }
+        if end > pos {
+            let line: [u8] = raw[pos..end]
+            let tab: u64 = line.len()
+            let colon: u64 = line.len()
+            let i: u64 = 0u64
+            while i < line.len() {
+                if line[i] == ':' && colon == line.len() && tab == line.len() {
+                    colon = i
+                } else if line[i] == '\t' && tab == line.len() {
+                    tab = i
+                    break
+                }
+                i += 1u64
+            }
+            if colon > 0u64 && tab < line.len() && tab > colon + 1u64 {
+                let ns_b: [u8] = line[0u64..colon]
+                let path_b: [u8] = line[colon + 1u64..tab]
+                let depth_b: [u8] = line[tab + 1u64..line.len()]
+                // Path must be "items/<item_path>.json" (len >= 6 + 1 + 5 = 12).
+                if path_b.len() >= 12u64
+                    && std.bytes.starts_with(path_b, "items/")
+                    && std.bytes.ends_with(path_b, ".json")
+                    && depth_b.len() > 0u64
+                    && std.bytes.is_valid_utf8(ns_b)
+                    && std.bytes.is_valid_utf8(path_b)
+                {
+                    let depth: u32 = 0u32
+                    let ok_d: bool = true
+                    let di: u64 = 0u64
+                    while di < depth_b.len() {
+                        let c: u8 = depth_b[di]
+                        if c < '0' || c > '9' || depth > 100_000u32 {
+                            ok_d = false
+                            break
+                        }
+                        depth = depth * 10u32 + (c - '0').to_u32()
+                        di += 1u64
+                    }
+                    if ok_d && depth > 0u32 {
+                        let item_path: [u8] = path_b[6u64..path_b.len() - 5u64]
+                        let ns_s: str = std.text.from_utf8_lossy(ns_b)
+                        let ip_s: str = std.text.from_utf8_lossy(item_path)
+                        let full: str = "${ns_s}:${ip_s}"
+                        out.insert(content.id_hash_full(full), depth)
+                    }
+                }
+            }
+        }
+        pos = nl + 1u64
+    }
+    out
+}
+
+/// Returns `true` when a Minecraft client item definition JSON (`assets/<ns>/items/<path>.json`)
+/// has a root `model.type` of `"minecraft:empty"` or `"empty"`. Nested empty branches inside
+/// `condition`/`select`/`composite` models return `false`.
+pub fn jei_item_def_json_is_empty(raw: [u8]) -> bool {
+    if raw.len() < 16u64 || !std.bytes.is_valid_utf8(raw) {
+        return false
+    }
+    let root: std.json.Cursor = std.json.Cursor.new(raw)
+    let m_opt: Option<std.json.Cursor> = try {
+        root.opt_field("model")?
+    } catch {
+        std.json.Bad { .. } => return false,
+    }
+    let .Some(mc) = m_opt else { return false }
+    let t_opt: Option<std.json.Cursor> = try {
+        mc.opt_field("type")?
+    } catch {
+        std.json.Bad { .. } => return false,
+    }
+    let .Some(tc) = t_opt else { return false }
+    let ty: str = try {
+        tc.as_str()?
+    } catch {
+        std.json.Bad { .. } => return false,
+    }
+    std.bytes.eq(ty, "minecraft:empty") || std.bytes.eq(ty, "empty")
+}
+
+/// Hides item entries in `st.catalog` that have no client item definition
+/// (`assets/<ns>/items/<path>.json`) or that have no creative tab and a root `minecraft:empty`
+/// model definition. Fluids, chemicals, and un-tabbed items with valid non-empty item definitions
+/// remain visible. Returns `0` without mutating `st` when the client `ResourceManager` listing is
+/// unavailable or empty (for example on dedicated servers or in `SimHost` without mocked assets).
+priv fn jhk_hide_items_without_client_def(mut st: JeiRuntimeState) -> u32 needs { marrow.Data } {
+    if st.catalog.entries.len() == 0u64 {
+        return 0u32
+    }
+    let probe: [u8; 0] = []
+    let total: i64 = marrow.Data.list_data_resources(marrow.DATA_DOMAIN_CLIENT, "items", ".json", mut probe)
+    if total <= 0i64 || total.to_u64() > marrow.DATA_RESOURCE_MAX_LISTING_BYTES {
+        return 0u32
+    }
+    let buf: Vec<u8> = Vec.filled<u8>(total.to_u64(), 0u8)
+    let got: i64 = marrow.Data.list_data_resources(marrow.DATA_DOMAIN_CLIENT, "items", ".json", mut buf.view_of_mut())
+    if got <= 0i64 || got.to_u64() > buf.len() {
+        return 0u32
+    }
+    let defs: Map<u64, u32> = jei_parse_client_item_def_listing(buf.view_of()[0u64..got.to_u64()])
+    if defs.len() == 0u64 {
+        return 0u32
+    }
+    let has_vanilla_defs: bool = defs.lookup(content.id_hash_full("minecraft:stone")).is_some()
+    let empty_cache: Map<u64, bool> = Map.new<u64, bool>()
+    let rbuf: [u8; 1024] = [0u8; 1024]
+    let hidden_n: u32 = 0u32
+    let i: u64 = 0u64
+    let n: u64 = st.catalog.entries.len()
+    while i < n {
+        if !st.catalog.entries[i].hidden {
+            let is_item_uid: bool = i >= st.catalog.uids.len() || st.catalog.uids[i].kind == ING_KIND_ITEM
+            let kind: u8 = if i < st.catalog_keys.len() { st.catalog_keys[i].kind } else { content.RES_KIND_ITEM }
+            if is_item_uid && (kind == content.RES_KIND_ITEM || kind == content.RES_KIND_BLOCK) {
+                let id_s: str = if i < st.catalog_ids.len() && st.catalog_ids[i].len() > 0u64 {
+                    st.catalog_ids[i]
+                } else if i < st.catalog.resource_ids.len() {
+                    st.catalog.resource_ids[i]
+                } else {
+                    ""
+                }
+                if id_s.len() > 0u64 {
+                    let (ns, path): (str, str) = jhk_split_ns_path(id_s)
+                    if ns.len() > 0u64 && path.len() > 0u64 && (has_vanilla_defs || !std.bytes.eq(ns, "minecraft")) {
+                        let base_h: u64 = content.id_hash_full("${ns}:${path}")
+                        let should_hide: bool = match defs.lookup(base_h) {
+                            .None => true,
+                            .Some(depth) => {
+                                let tab: str = if i < st.catalog.creative_tabs.len() {
+                                    st.catalog.creative_tabs[i]
+                                } else {
+                                    ""
+                                }
+                                if tab.len() > 0u64 || depth == 0u32 {
+                                    false
+                                } else {
+                                    match empty_cache.lookup(base_h) {
+                                        .Some(is_emp) => is_emp,
+                                        .None => {
+                                            let res_id: str = "${ns}:items/${path}.json"
+                                            let rn: i64 = marrow.Data.read_data_resource(
+                                                marrow.DATA_DOMAIN_CLIENT, res_id, depth - 1u32, mut rbuf,
+                                            )
+                                            let is_emp: bool = rn > 0i64 && rn.to_u64() <= 1024u64
+                                                && jei_item_def_json_is_empty(rbuf[0u64..rn.to_u64()])
+                                            empty_cache.insert(base_h, is_emp)
+                                            is_emp
+                                        },
+                                    }
+                                }
+                            },
+                        }
+                        if should_hide && JeiCatalog.set_hidden(mut st.catalog, i.to_u32(), true) {
+                            hidden_n += 1u32
+                        }
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    hidden_n
 }
 
 priv fn jhk_localize_generic_categories_from_assets(

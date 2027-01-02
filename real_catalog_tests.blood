@@ -107,6 +107,7 @@ priv fn jrc_build_mcnt() -> Vec<u8> {
     // LaserIO (laser_node exists as both block and item to verify deduplication)
     content.ContentPackBuilder.add_item(mut cb, "laserio", "laser_node", jrc_item_def())
     content.ContentPackBuilder.add_block(mut cb, "laserio", "laser_node", jrc_block_def())
+    content.ContentPackBuilder.add_item(mut cb, "laserio", "laser_connector", jrc_item_def())
     content.ContentPackBuilder.add_block(mut cb, "laserio", "laser_connector", jrc_block_def())
     // Mekanism (item, fluid, chemical)
     content.ContentPackBuilder.add_item(mut cb, "mekanism", "alloy_infused", jrc_item_def())
@@ -352,7 +353,7 @@ test "jei_real_clot_cross_mod_recipe_parity_100_percent" {
 
     assert k_node == std.hash.xxh64("laserio:laser_node", 0u64)
     assert jei_catalog_kind(st, k_node) == content.RES_KIND_ITEM
-    assert jei_catalog_kind(st, k_conn) == content.RES_KIND_BLOCK
+    assert jei_catalog_kind(st, k_conn) == content.RES_KIND_ITEM
     assert jei_catalog_kind(st, k_brine) == content.RES_KIND_FLUID
     assert jei_catalog_kind(st, k_acid) == content.RES_KIND_CHEMICAL
 

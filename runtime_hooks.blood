@@ -4084,8 +4084,9 @@ priv fn jh_resolve_localized_name(
 }
 
 /// Validates an `MCNT` v1 blob via `content.ContentPackView.open` and appends every item,
-/// deduplicated block, fluid, and chemical definition into `st.catalog` keyed strictly by
-/// `content.CanonicalKey` (`xxh64("namespace:path", 0)`).
+/// fluid, and chemical definition into `st.catalog` keyed strictly by `content.CanonicalKey`
+/// (`xxh64("namespace:path", 0)`). Block-only `TBL_BLOCK` entries without a matching `TBL_ITEM`
+/// row are intentionally skipped because Marrow does not register items or item models for them.
 ///
 /// Resolves display names through `text.Mloc2Reader` (or `datapack.mloc2_get`) using `locale`
 /// before falling back to title-casing the resource path. Fails closed returning `0` on invalid
@@ -4151,37 +4152,9 @@ pub fn jei_populate_catalog_from_mcnt_with_mloc(
         i += 1u32
     }
 
-    // 2. Blocks (`TBL_BLOCK`), skipping blocks that already have an `ItemDef` with the same `id_hash`.
-    let blk_n: u32 = content.ContentPackView.count(view, content.TBL_BLOCK)
-    i = 0u32
-    while i < blk_n {
-        if content.block_at(mcnt_raw, i) is .Some(def) {
-            if def.id_hash != 0u64 && (content.find_item(mcnt_raw, def.id_hash) is .None) {
-                let raw_name: [u8] = content.ContentPackView.read_str(view, mcnt_raw, def.name_off, def.name_len)
-                if raw_name.len() > 0u64 && std.bytes.is_valid_utf8(raw_name) {
-                    let (ns, path, full_s): (str, str, str) = jh_split_ns_path(raw_name)
-                    let ck: content.CanonicalKey = content.CanonicalKey.new(content.RES_KIND_BLOCK, def.id_hash)
-                    let disp: str = jh_resolve_localized_name(
-                        reader_opt, mloc_raw, is_dp_mloc, eff_locale, content.RES_KIND_BLOCK, ns, path,
-                    )
-                    let _: u32 = jei_register_canonical_entry(
-                        mut st,
-                        JeiCanonicalEntry {
-                            key: ck,
-                            full_id: full_s.clone(),
-                            name: move disp,
-                            mod_id: move ns,
-                            tooltip: move full_s,
-                            color: "",
-                        },
-                        empty_tags,
-                    )
-                    added += 1u32
-                }
-            }
-        }
-        i += 1u32
-    }
+    // 2. Block-only `TBL_BLOCK` rows (absent from `TBL_ITEM`) are intentionally skipped:
+    //    Marrow only registers items for `TBL_ITEM` rows, so internal blocks (crops, wall signs,
+    //    potted plants, fluid blocks) have no item or client item model (#63).
 
     // 3. Fluids (`TBL_FLUID`)
     let fld_n: u32 = content.ContentPackView.count(view, content.TBL_FLUID)

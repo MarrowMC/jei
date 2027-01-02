@@ -202,6 +202,7 @@ priv fn jvl_t_build_mod_mcnt() -> Vec<u8> {
     // Mekanism (item, block, fluid, chemical).
     content.ContentPackBuilder.add_item(mut cb, "mekanism", "osmium_ingot", jvl_t_item_def())
     content.ContentPackBuilder.add_item(mut cb, "mekanism", "dust_osmium", jvl_t_item_def())
+    content.ContentPackBuilder.add_item(mut cb, "mekanism", "enrichment_chamber", jvl_t_item_def())
     content.ContentPackBuilder.add_block(mut cb, "mekanism", "enrichment_chamber", jvl_t_block_def())
     content.ContentPackBuilder.add_fluid(mut cb, "mekanism", "brine", jvl_t_fluid_def())
     content.ContentPackBuilder.add_chemical(mut cb, "mekanism", "sulfuric_acid", jvl_t_chem_def())
@@ -6686,4 +6687,100 @@ test "issue_56_defers_catalog_indexing_until_needed" {
 
         on_shutdown()
     }
+}
+test "issue_63_skip_itemless_blocks_and_hide_missing_or_empty_client_item_defs" {
+    // 1. Listing parser handles valid rows, multi-layer depth, CRLF, and rejects malformed rows.
+    let listing: str = "minecraft:items/stone.json\t1\ndemo:items/good.json\t2\r\ndemo:items/sub/nested.json\t3\ndemo:models/item/ignored.json\t1\ndemo:items/zero.json\t0\nbad_line_without_tab\ndemo:items/.json\t1\ndemo:items/no_nl.json\t1"
+    let parsed: Map<u64, u32> = jei_parse_client_item_def_listing(listing)
+    assert parsed.len() == 4u64
+    assert parsed.lookup(content.id_hash_full("minecraft:stone")) == .Some(1u32)
+    assert parsed.lookup(content.id_hash_full("demo:good")) == .Some(2u32)
+    assert parsed.lookup(content.id_hash_full("demo:sub/nested")) == .Some(3u32)
+    assert parsed.lookup(content.id_hash_full("demo:no_nl")) == .Some(1u32)
+    assert parsed.lookup(content.id_hash_full("demo:zero")) is .None
+
+    // 2. Root `minecraft:empty` detection ignores nested empty branches and malformed JSON.
+    assert jei_item_def_json_is_empty("{\"model\":{\"type\":\"minecraft:empty\"}}")
+    assert jei_item_def_json_is_empty("{\"model\":{\"type\":\"empty\"}}")
+    assert !jei_item_def_json_is_empty("{\"model\":{\"type\":\"minecraft:model\",\"model\":\"demo:item/good\"}}")
+    assert !jei_item_def_json_is_empty("{\"model\":{\"type\":\"minecraft:condition\",\"on_false\":{\"type\":\"minecraft:empty\"}}}")
+    assert !jei_item_def_json_is_empty("{not json")
+
+    // 3. MCNT ingestion skips itemless TBL_BLOCK entries while keeping TBL_ITEM-backed blocks,
+    //    fluids, and chemicals (and still localizing via `block.<ns>.<path>`).
+    let cb: content.ContentPackBuilder = content.ContentPackBuilder.new()
+    content.ContentPackBuilder.add_item(mut cb, "demo", "machine", jvl_t_item_def())
+    content.ContentPackBuilder.add_block(mut cb, "demo", "machine", jvl_t_block_def())
+    content.ContentPackBuilder.add_block(mut cb, "demo", "ganglion_8", jvl_t_block_def())
+    content.ContentPackBuilder.add_block(mut cb, "demo", "wheat_crop", jvl_t_block_def())
+    content.ContentPackBuilder.add_fluid(mut cb, "demo", "brine", jvl_t_fluid_def())
+    content.ContentPackBuilder.add_chemical(mut cb, "demo", "acid", jvl_t_chem_def())
+    let mcnt: Vec<u8> = content.ContentPackBuilder.finish(move cb)
+
+    let mb: text.Mloc2Builder = text.Mloc2Builder.new()
+    text.Mloc2Builder.add(mut mb, "en_us", "block.demo.machine", "Demo Machine")
+    let mloc: Vec<u8> = text.Mloc2Builder.finish(move mb)
+
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_populate_catalog_from_mcnt_with_mloc(mut st, mcnt.view_of(), mloc.view_of(), "en_us") == 3u32
+    jei_rebuild_catalog(mut st)
+    let k_mach: u64 = content.id_hash_full("demo:machine")
+    let .Some(mi) = JeiCatalog.find_by_key(st.catalog, k_mach) else { assert false; return }
+    assert st.catalog.entries[mi.to_u64()].name == "Demo Machine"
+    assert JeiCatalog.find_by_key(st.catalog, content.id_hash_full("demo:ganglion_8")) is .None
+    assert JeiCatalog.find_by_key(st.catalog, content.id_hash_full("demo:wheat_crop")) is .None
+
+    // 4. `jhk_scan_datav2_only` also skips itemless TBL_BLOCK entries.
+    let sim: std.sync.Shared<std.sync.Mutex<marrow.SimState>> = marrow.sim_new()
+    defer marrow.sim_close(move sim)
+    let k_dv_item: u64 = content.id_hash_full("demo:dv_item")
+    let k_dv_blk: u64 = content.id_hash_full("demo:dv_wall_sign")
+    marrow.sim_register_def(sim, content.TBL_ITEM.to_u8(), k_dv_item, 0u32)
+    marrow.sim_register_def(sim, content.TBL_BLOCK.to_u8(), k_dv_blk, 0u32)
+
+    let st_dv: JeiRuntimeState = JeiRuntimeState.new()
+    provide { marrow.SimHost(sim) } {
+        jhk_scan_datav2_only(mut st_dv)
+    }
+    assert JeiCatalog.find_by_key(st_dv.catalog, k_dv_item).is_some()
+    assert JeiCatalog.find_by_key(st_dv.catalog, k_dv_blk) is .None
+
+    // 5. Client item-definition filter hides missing and un-tabbed `minecraft:empty` items,
+    //    keeps un-tabbed valid items (e.g. enchanted_book), fluids, and chemicals, and honors
+    //    top-of-stack resource-pack overrides.
+    let st_f: JeiRuntimeState = JeiRuntimeState.new()
+    let empty_tags: [str; 0] = []
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.item("minecraft", "stone"), full_id: "minecraft:stone", name: "Stone", mod_id: "minecraft", tooltip: "", color: "" }, empty_tags)
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.item("minecraft", "enchanted_book"), full_id: "minecraft:enchanted_book", name: "Enchanted Book", mod_id: "minecraft", tooltip: "", color: "" }, empty_tags)
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.item("demo", "missing_def"), full_id: "demo:missing_def", name: "Missing", mod_id: "demo", tooltip: "", color: "" }, empty_tags)
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.item("demo", "empty_untabbed"), full_id: "demo:empty_untabbed", name: "Empty", mod_id: "demo", tooltip: "", color: "" }, empty_tags)
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.item("demo", "overridden_ok"), full_id: "demo:overridden_ok", name: "Overridden", mod_id: "demo", tooltip: "", color: "" }, empty_tags)
+    let _: u32 = jei_register_canonical_entry(mut st_f, JeiCanonicalEntry { key: content.CanonicalKey.fluid("demo", "brine"), full_id: "demo:brine", name: "Brine", mod_id: "demo", tooltip: "", color: "" }, empty_tags)
+    jhk_dedup_and_sync_catalog(mut st_f)
+
+    // No-op when client ResourceManager has no item defs registered.
+    provide { marrow.SimHost(sim) } {
+        assert jhk_hide_items_without_client_def(mut st_f) == 0u32
+    }
+
+    marrow.sim_push_data_resource(sim, marrow.DATA_DOMAIN_CLIENT, "minecraft:items/stone.json", "{\"model\":{\"type\":\"minecraft:model\",\"model\":\"minecraft:block/stone\"}}")
+    marrow.sim_push_data_resource(sim, marrow.DATA_DOMAIN_CLIENT, "minecraft:items/enchanted_book.json", "{\"model\":{\"type\":\"minecraft:model\",\"model\":\"minecraft:item/enchanted_book\"}}")
+    marrow.sim_push_data_resource(sim, marrow.DATA_DOMAIN_CLIENT, "demo:items/empty_untabbed.json", "{\"model\":{\"type\":\"minecraft:empty\"}}")
+    // Bottom layer empty, top layer (stack_index 1) valid model -> kept!
+    marrow.sim_push_data_resource(sim, marrow.DATA_DOMAIN_CLIENT, "demo:items/overridden_ok.json", "{\"model\":{\"type\":\"minecraft:empty\"}}")
+    marrow.sim_push_data_resource(sim, marrow.DATA_DOMAIN_CLIENT, "demo:items/overridden_ok.json", "{\"model\":{\"type\":\"minecraft:model\",\"model\":\"demo:item/ok\"}}")
+
+    provide { marrow.SimHost(sim) } {
+        assert jhk_hide_items_without_client_def(mut st_f) == 2u32
+    }
+    jei_rebuild_catalog(mut st_f)
+    assert st_f.visible_rows.len() == 4u64
+    let .Some(i_miss) = JeiCatalog.find_by_key(st_f.catalog, content.id_hash_full("demo:missing_def")) else { assert false; return }
+    let .Some(i_emp) = JeiCatalog.find_by_key(st_f.catalog, content.id_hash_full("demo:empty_untabbed")) else { assert false; return }
+    let .Some(i_book) = JeiCatalog.find_by_key(st_f.catalog, content.id_hash_full("minecraft:enchanted_book")) else { assert false; return }
+    let .Some(i_ovr) = JeiCatalog.find_by_key(st_f.catalog, content.id_hash_full("demo:overridden_ok")) else { assert false; return }
+    assert st_f.catalog.entries[i_miss.to_u64()].hidden
+    assert st_f.catalog.entries[i_emp.to_u64()].hidden
+    assert !st_f.catalog.entries[i_book.to_u64()].hidden
+    assert !st_f.catalog.entries[i_ovr.to_u64()].hidden
 }
