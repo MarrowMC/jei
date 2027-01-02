@@ -1,0 +1,479 @@
+namespace jei
+
+// Focused unit tests for `MRCC` v1 recipe category metadata and typed `craft.MrcpView`
+// consumer support (Marrow 0.3.33+, issue #62).
+
+priv fn jmrcc_has_badge(badges: [str], want: str) -> bool {
+    let i: u64 = 0u64
+    while i < badges.len() {
+        if badges[i] == want {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+priv fn jmrcc_find_recipe_by_id_hash(st: JeiRuntimeState, want: u64) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < st.recipe_metas.len() {
+        if st.recipe_metas[i].recipe_id_hash == want {
+            return .Some(i)
+        }
+        i += 1u64
+    }
+    .None
+}
+
+test "mrcc_v1_categories_titles_mloc_icons_workstations_aliases_layouts" {
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warns: Vec<str> = Vec.new<str>()
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+
+    let crusher_cat: str = r#"{
+      "id": "ember:crusher",
+      "title_key": "category.ember.crusher",
+      "title": "Ember Crusher",
+      "icon": "ember:crusher_icon",
+      "workstations": ["ember:bronze_crusher", "ember:electric_crusher"],
+      "layout": "processing",
+      "energy_unit": "EU",
+      "sort_order": -5,
+      "aliases": ["ember:steam_crusher", "ember:hand_crusher"]
+    }"#
+    let basin_cat: str = r#"{
+      "id": "ember:casting_basin",
+      "title_key": "category.ember.casting_basin",
+      "workstations": ["ember:seared_basin"],
+      "layout": "fluid_processing"
+    }"#
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ember:crusher", crusher_cat, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ember:casting_basin", basin_cat, mut warns)
+
+    // Add one category via RecipeCategoryDef to exercise layout hints and empty title/title_key fallback.
+    let def_chem: datapack.RecipeCategoryDef = datapack.RecipeCategoryDef.new("ember:reactor", "")
+    def_chem.title = "Chemical Reactor"
+    def_chem.layout = "chemical_processing"
+    assert datapack.RecipeCompiler.add_category(mut rc, def_chem)
+
+    let def_auto: datapack.RecipeCategoryDef = datapack.RecipeCategoryDef.new("ember:mystery_press", "category.ember.mystery_press")
+    assert datapack.RecipeCompiler.add_category(mut rc, def_auto)
+
+    assert datapack.RecipeCompiler.add_json(
+        mut rc,
+        "ember:crush/cobble",
+        r#"{"type":"ember:crusher","input":{"item":"minecraft:cobblestone"},"output":{"item":"minecraft:gravel"},"energy_per_tick":32,"duration":100}"#,
+        no_mods, no_mtag, mut warns,
+    )
+    assert datapack.RecipeCompiler.add_json(
+        mut rc,
+        "ember:crush/steam_gravel",
+        r#"{"type":"ember:steam_crusher","input":{"item":"minecraft:gravel"},"output":{"item":"minecraft:sand"},"energy":400,"duration":80}"#,
+        no_mods, no_mtag, mut warns,
+    )
+    assert datapack.RecipeCompiler.add_json(
+        mut rc,
+        "ember:cast/block",
+        r#"{"type":"ember:casting_basin","fluid_input":{"fluid":"minecraft:lava","amount":1000},"output":{"item":"minecraft:obsidian"}}"#,
+        no_mods, no_mtag, mut warns,
+    )
+    assert warns.len() == 0u64
+    let raw: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_load_mrcp(mut st, raw.view_of()) is .Ok(3u32)
+    // Exactly 4 MRCC categories added; ember:steam_crusher routed via alias with no extra generic tab.
+    assert RecipeCategoryRegistry.len(st.categories) == JEI_BUILTIN_CATEGORY_COUNT + 4u64
+
+    let h_crush: u64 = recipe_type_hash("ember:crusher")
+    let h_steam: u64 = recipe_type_hash("ember:steam_crusher")
+    let h_hand: u64 = recipe_type_hash("ember:hand_crusher")
+    let h_basin: u64 = recipe_type_hash("ember:casting_basin")
+    let h_react: u64 = recipe_type_hash("ember:reactor")
+    let h_press: u64 = recipe_type_hash("ember:mystery_press")
+
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, h_steam) == h_crush
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, h_hand) == h_crush
+
+    let .Some(ci) = RecipeCategoryRegistry.lookup_index(st.categories, h_crush) else { assert false; return }
+    let cu: u64 = ci.to_u64()
+    assert st.categories.specs[cu].id == "ember:crusher"
+    assert st.categories.specs[cu].title == "Ember Crusher"
+    assert st.categories.specs[cu].title_key == "category.ember.crusher"
+    assert st.categories.specs[cu].short_label == "EC"
+    assert st.categories.specs[cu].icon_id == "ember:crusher_icon"
+    assert st.categories.specs[cu].energy_unit == "EU"
+    assert st.categories.layouts[cu].icon_key == datapack.id_hash("ember:crusher_icon")
+    assert st.categories.layouts[cu].style == .Machine
+    assert !st.categories.layouts[cu].is_generic
+    assert st.categories.layouts[cu].is_mrcc
+    assert st.categories.layouts[cu].sort_order == -5i32
+
+    // Ordered workstations preserved exactly.
+    let ws: Vec<u64> = RecipeCategoryRegistry.catalysts_for_category(st.categories, h_crush)
+    assert ws.len() == 2u64
+    assert ws[0u64] == datapack.id_hash("ember:bronze_crusher")
+    assert ws[1u64] == datapack.id_hash("ember:electric_crusher")
+
+    // Pressing U on the second workstation opens both canonical and aliased recipes under one tab.
+    assert jei_open_uses_for(mut st, datapack.id_hash("ember:electric_crusher"))
+    assert st.recipe_modal.recipe_count == 2u32
+    assert st.recipe_modal.category_tabs.len() == 1u64
+    assert st.recipe_modal.category_tabs[0u64].type_hash == h_crush
+    assert st.recipe_modal.category_tabs[0u64].recipe_count == 2u32
+    assert st.recipe_modal.catalysts.len() == 2u64
+    assert st.recipe_modal.catalysts[0u64].key == datapack.id_hash("ember:bronze_crusher")
+    assert st.recipe_modal.catalysts[1u64].key == datapack.id_hash("ember:electric_crusher")
+
+    // Tab icon ID falls back to MRCC `icon_id` when the icon is absent from the catalog.
+    let sdk_mv: JeiSdkRecipeModalView = JeiSdkRecipeModalView.from_legacy(st.recipe_modal)
+    jhk_populate_modal_icon_ids(st, mut sdk_mv)
+    assert sdk_mv.tab_icon_ids.len() == 1u64
+    assert sdk_mv.tab_icon_ids[0u64] == "ember:crusher_icon"
+
+    // Untranslated title_key with empty title falls back to readable ID; empty icon adopts first workstation.
+    let .Some(bi) = RecipeCategoryRegistry.lookup_index(st.categories, h_basin) else { assert false; return }
+    assert st.categories.specs[bi.to_u64()].title == "Casting Basin"
+    assert st.categories.layouts[bi.to_u64()].style == .FluidMachine
+    assert st.categories.layouts[bi.to_u64()].icon_key == datapack.id_hash("ember:seared_basin")
+
+    let .Some(ri) = RecipeCategoryRegistry.lookup_index(st.categories, h_react) else { assert false; return }
+    assert st.categories.layouts[ri.to_u64()].style == .ChemicalMachine
+    assert st.categories.layouts[ri.to_u64()].gui_category == .Chemical
+
+    let .Some(pi) = RecipeCategoryRegistry.lookup_index(st.categories, h_press) else { assert false; return }
+    assert st.categories.specs[pi.to_u64()].title == "Mystery Press"
+    assert st.categories.layouts[pi.to_u64()].style == .GenericAuto
+    assert !st.categories.layouts[pi.to_u64()].is_generic
+    assert st.categories.layouts[pi.to_u64()].is_mrcc
+
+    // Late catalog rebuild does not overwrite an MRCC category's declared title.
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "ember", "mystery_press", "Wrong Block Name")
+    jei_rebuild_catalog(mut st)
+    assert st.categories.specs[pi.to_u64()].title == "Mystery Press"
+
+    // Late MLOC2 resolves `title_key`, and a subsequent MLOC2 without it restores `fallback_title`.
+    let mb: text.Mloc2Builder = text.Mloc2Builder.new()
+    text.Mloc2Builder.add(mut mb, "en_us", "category.ember.crusher", "Pulverizing Mill")
+    let mloc: Vec<u8> = text.Mloc2Builder.finish(move mb)
+    assert jei_load_mloc2(mut st, mloc.view_of(), "en_us")
+    assert st.categories.specs[cu].title == "Pulverizing Mill"
+    assert st.categories.specs[cu].short_label == "PM"
+
+    let mb_empty: text.Mloc2Builder = text.Mloc2Builder.new()
+    text.Mloc2Builder.add(mut mb_empty, "en_us", "unrelated.key", "Other")
+    let mloc_empty: Vec<u8> = text.Mloc2Builder.finish(move mb_empty)
+    assert jei_load_mloc2(mut st, mloc_empty.view_of(), "en_us")
+    assert st.categories.specs[cu].title == "Ember Crusher"
+    assert st.categories.specs[cu].short_label == "EC"
+
+    // MLOC2 loaded BEFORE `jei_load_mrcp` also resolves `title_key` immediately.
+    let st_pre: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_load_mloc2(mut st_pre, mloc.view_of(), "en_us")
+    assert jei_load_mrcp(mut st_pre, raw.view_of()) is .Ok(3u32)
+    let .Some(ci_pre) = RecipeCategoryRegistry.lookup_index(st_pre.categories, h_crush) else { assert false; return }
+    assert st_pre.categories.specs[ci_pre.to_u64()].title == "Pulverizing Mill"
+
+    // Layout hint mapping coverage.
+    assert jcat_parse_mrcc_layout("crafting_grid").0 == .CraftingGrid
+    assert jcat_parse_mrcc_layout("smelting").0 == .Smelting
+    assert jcat_parse_mrcc_layout("fuel").0 == .Fuel
+    assert jcat_parse_mrcc_layout("smithing").0 == .Smithing
+    assert jcat_parse_mrcc_layout("brewing").0 == .Brewing
+    assert jcat_parse_mrcc_layout("stonecutting").0 == .Stonecutting
+    assert jcat_parse_mrcc_layout("anvil").0 == .Anvil
+    assert jcat_parse_mrcc_layout("tank").0 == .Tank
+    assert jcat_parse_mrcc_layout("world_interaction").0 == .WorldInteraction
+    assert jcat_parse_mrcc_layout("unknown_hint").0 == .GenericAuto
+}
+
+test "mrcc_v1_signed_sort_order_and_ties" {
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warns: Vec<str> = Vec.new<str>()
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ord:late", r#"{"title":"Late","sort_order":200}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ord:first", r#"{"title":"First","sort_order":-50}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ord:zero", r#"{"title":"Zero","sort_order":0}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ord:neg1", r#"{"title":"NegOne","sort_order":-1}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "ord:mid", r#"{"title":"Mid","sort_order":10}"#, mut warns)
+
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_late", r#"{"type":"ord:late","input":{"item":"minecraft:stone"},"output":{"item":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_first", r#"{"type":"ord:first","input":{"item":"minecraft:stone"},"output":{"item":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_zero", r#"{"type":"ord:zero","input":{"item":"minecraft:stone"},"output":{"item":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_neg1", r#"{"type":"ord:neg1","input":{"item":"minecraft:stone"},"output":{"item":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_mid", r#"{"type":"ord:mid","input":{"item":"minecraft:stone"},"output":{"item":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "ord:r_smelt", r#"{"type":"minecraft:smelting","ingredient":"minecraft:stone","result":{"id":"ord:gem"}}"#, no_mods, no_mtag, mut warns)
+    let raw: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_load_mrcp(mut st, raw.view_of()) is .Ok(6u32)
+
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:first")) == -50i32
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:neg1")) == -1i32
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:zero")) == 0i32
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:mid")) == 10i32
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:late")) == 200i32
+    assert RecipeCategoryRegistry.sort_order(st.categories, recipe_type_hash("ord:missing")) == 0i32
+
+    assert jei_open_recipes_for(mut st, datapack.id_hash("ord:gem"))
+    let tabs: [JeiCategoryTab] = st.recipe_modal.category_tabs.view_of()
+    assert tabs.len() == 6u64
+    // Negative orders precede 0; built-in smelting (0, earlier index) precedes ord:zero (0); positives follow.
+    assert tabs[0u64].type_hash == recipe_type_hash("ord:first")
+    assert tabs[1u64].type_hash == recipe_type_hash("ord:neg1")
+    assert tabs[2u64].type_hash == recipe_type_hash("minecraft:smelting")
+    assert tabs[3u64].type_hash == recipe_type_hash("ord:zero")
+    assert tabs[4u64].type_hash == recipe_type_hash("ord:mid")
+    assert tabs[5u64].type_hash == recipe_type_hash("ord:late")
+}
+
+test "mrcc_v1_energy_unit_and_per_tick_formatting" {
+    assert format_energy_badge_with_unit(0i64, "EU", true) == ""
+    assert format_energy_badge_with_unit(-5i64, "J", false) == ""
+    assert format_energy_badge_with_unit(32i64, "EU", true) == "32 EU/t"
+    assert format_energy_badge_with_unit(2500i64, "J", false) == "2,500 J"
+    assert format_energy_badge_with_unit(6400i64, "", false) == "6,400 FE"
+    assert format_energy_badge_with_unit(20i64, "", true) == "20 FE/t"
+
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warns: Vec<str> = Vec.new<str>()
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "pwr:eu_mill", r#"{"title":"EU Mill","energy_unit":"EU"}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "pwr:j_press", r#"{"title":"J Press","energy_unit":"J"}"#, mut warns)
+    assert datapack.RecipeCompiler.add_category_json(mut rc, "pwr:fe_box", r#"{"title":"FE Box"}"#, mut warns)
+
+    assert datapack.RecipeCompiler.add_json(mut rc, "pwr:r_eu", r#"{"type":"pwr:eu_mill","input":{"item":"minecraft:iron_ore"},"output":{"item":"pwr:eu_dust"},"energy_per_tick":32,"duration":200}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "pwr:r_j", r#"{"type":"pwr:j_press","input":{"item":"minecraft:iron_ingot"},"output":{"item":"pwr:j_plate"},"energy":2500,"duration":100}"#, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "pwr:r_fe", r#"{"type":"pwr:fe_box","input":{"item":"minecraft:copper_ingot"},"output":{"item":"pwr:fe_wire"},"energy_per_tick":20,"duration":40}"#, no_mods, no_mtag, mut warns)
+    let raw: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_load_mrcp(mut st, raw.view_of()) is .Ok(3u32)
+
+    assert RecipeCategoryRegistry.energy_unit(st.categories, recipe_type_hash("pwr:eu_mill")) == "EU"
+    assert RecipeCategoryRegistry.energy_unit(st.categories, recipe_type_hash("pwr:j_press")) == "J"
+    assert RecipeCategoryRegistry.energy_unit(st.categories, recipe_type_hash("pwr:fe_box")) == "FE"
+
+    // Per-tick EU recipe.
+    assert jei_open_recipes_for(mut st, datapack.id_hash("pwr:eu_dust"))
+    assert st.recipe_modal.energy_per_tick
+    assert st.recipe_modal.energy_unit == "EU"
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "32 EU/t")
+    let sdk_eu: JeiSdkRecipeModalView = JeiSdkRecipeModalView.from_legacy(st.recipe_modal)
+    assert sdk_eu.recipes[0u64].energy_per_tick == 32i64
+    assert sdk_eu.recipes[0u64].energy_unit == "EU"
+    let .Some(eu_idx) = jmrcc_find_recipe_by_id_hash(st, datapack.id_hash("pwr:r_eu")) else { assert false; return }
+    let eu_card: JeiSdkRecipeCard = jhk_build_sdk_card(st, eu_idx, recipe_type_hash("pwr:eu_mill"), 0u64)
+    assert eu_card.energy_per_tick == 32i64
+    assert eu_card.energy_unit == "EU"
+    assert jmrcc_has_badge(eu_card.badges.view_of(), "32 EU/t")
+
+    // Total J recipe.
+    assert jei_open_recipes_for(mut st, datapack.id_hash("pwr:j_plate"))
+    assert !st.recipe_modal.energy_per_tick
+    assert st.recipe_modal.energy_unit == "J"
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "2,500 J")
+    let .Some(j_idx) = jmrcc_find_recipe_by_id_hash(st, datapack.id_hash("pwr:r_j")) else { assert false; return }
+    let j_card: JeiSdkRecipeCard = jhk_build_sdk_card(st, j_idx, recipe_type_hash("pwr:j_press"), 0u64)
+    assert j_card.energy_per_tick == 0i64
+    assert j_card.energy_cost == 2500i64
+    assert j_card.energy_unit == "J"
+    assert jmrcc_has_badge(j_card.badges.view_of(), "2,500 J")
+
+    // Empty energy_unit defaults to FE (with per-tick flag).
+    assert jei_open_recipes_for(mut st, datapack.id_hash("pwr:fe_wire"))
+    assert st.recipe_modal.energy_per_tick
+    assert st.recipe_modal.energy_unit == "FE"
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "20 FE/t")
+}
+
+test "mrcc_v1_typed_mrcp_resources_flags_chance_and_id_hash" {
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warns: Vec<str> = Vec.new<str>()
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+
+    assert datapack.RecipeCompiler.add_category_json(
+        mut rc,
+        "chem:synth",
+        r#"{"title":"Synthesizer","layout":"chemical_processing","energy_unit":"J"}"#,
+        mut warns,
+    )
+    let rec_json: str = r#"{
+      "type": "chem:synth",
+      "inputs": [
+        {"tag": "c:ingots/iron"},
+        {"item": "chem:platinum_mesh", "catalyst": true},
+        {"item": "chem:flux", "optional": true},
+        {"fluid": "chem:brine", "amount": 1000},
+        {"chemical": "chem:hydrogen", "amount": 250}
+      ],
+      "outputs": [
+        {"item": "chem:crystal", "count": 2},
+        {"item": "chem:slag", "count": 1, "chance": 0.25},
+        {"fluid": "chem:waste_water", "amount": 125},
+        {"chemical": "chem:ammonia", "amount": 500}
+      ],
+      "energy_per_tick": 64,
+      "duration": 120
+    }"#
+    assert datapack.RecipeCompiler.add_json(mut rc, "chem:react/synth", rec_json, no_mods, no_mtag, mut warns)
+    let raw: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+
+    // Load with an EMPTY catalog so fluid/chemical detection MUST come from typed MrcpView, not catalog lookup.
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert jei_load_mrcp(mut st, raw.view_of()) is .Ok(1u32)
+
+    let h_synth: u64 = recipe_type_hash("chem:synth")
+    let .Some(lay) = RecipeCategoryRegistry.lookup_layout(st.categories, h_synth) else { assert false; return }
+    assert lay.style == .ChemicalMachine
+    assert lay.kind == .Chemical
+    assert lay.gui_category == .Chemical
+    assert lay.in_fluid_tanks == 1u8
+    assert lay.out_fluid_tanks == 1u8
+    assert lay.in_chem_tanks == 1u8
+    assert lay.out_chem_tanks == 1u8
+    assert lay.in_slots == 3u8
+    assert lay.out_slots == 2u8
+    assert lay.has_energy_bar
+    assert lay.has_chance
+    assert lay.has_catalyst_slot
+
+    // Verify recipe_id_hash and per-recipe typed metadata.
+    let want_rid: u64 = datapack.id_hash("chem:react/synth")
+    assert st.recipe_metas.len() == 1u64
+    let meta: RecipeMeta = st.recipe_metas[0u64]
+    assert meta.recipe_id_hash == want_rid
+    assert meta.is_compact
+    assert meta.energy_per_tick
+
+    // Verify raw input kinds/flags and output kinds/chance_q16.
+    let def: craft.RecipeDef = st.recipes.recipes[0u64]
+    assert def.in_len == 5u16
+    assert def.out_len == 4u16
+    let (k0, c0, o0) = jei_recipe_input_meta(st, meta, def.in_len, 0u64, st.recipes.ingredients[0u64])
+    let (k1, c1, o1) = jei_recipe_input_meta(st, meta, def.in_len, 1u64, st.recipes.ingredients[1u64])
+    let (k2, c2, o2) = jei_recipe_input_meta(st, meta, def.in_len, 2u64, st.recipes.ingredients[2u64])
+    let (k3, _, _) = jei_recipe_input_meta(st, meta, def.in_len, 3u64, st.recipes.ingredients[3u64])
+    let (k4, _, _) = jei_recipe_input_meta(st, meta, def.in_len, 4u64, st.recipes.ingredients[4u64])
+    assert st.recipe_in_kinds[0u64] == 1u8 && k0 == content.RES_KIND_ITEM && !c0 && !o0
+    assert k1 == content.RES_KIND_ITEM && c1 && !o1
+    assert k2 == content.RES_KIND_ITEM && !c2 && o2
+    assert k3 == content.RES_KIND_FLUID
+    assert k4 == content.RES_KIND_CHEMICAL
+    // Verbatim mB amounts (never scaled by 81).
+    assert st.recipes.ingredients[3u64].count == 1000i64
+    assert st.recipes.ingredients[4u64].count == 250i64
+
+    let (ok1, obps1, oq1) = jei_recipe_output_meta(st, meta, 1u64, st.recipes.outputs[1u64])
+    let (ok2, _, _) = jei_recipe_output_meta(st, meta, 2u64, st.recipes.outputs[2u64])
+    let (ok3, _, _) = jei_recipe_output_meta(st, meta, 3u64, st.recipes.outputs[3u64])
+    assert ok1 == content.RES_KIND_ITEM
+    assert oq1 > 0u16 && oq1 < datapack.CHANCE_FULL_Q16
+    assert obps1 == 2500u16
+    assert ok2 == content.RES_KIND_FLUID
+    assert ok3 == content.RES_KIND_CHEMICAL
+    assert st.recipes.outputs[2u64].count == 125i64
+    assert st.recipes.outputs[3u64].count == 500i64
+
+    // Modal & SDK card propagate catalyst, optional mask, tag mask, verbatim mB tanks, chance, and energy unit.
+    assert jei_open_recipes_for(mut st, datapack.id_hash("chem:crystal"))
+    assert st.recipe_modal.inputs.len() == 3u64
+    assert st.recipe_modal.inputs[1u64].reusable
+    assert st.recipe_modal.input_optional_mask == (1u64 << 2u64)
+    assert st.recipe_modal.outputs.len() == 2u64
+    assert st.recipe_modal.outputs[1u64].chance_bps == 2500u16
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "64 J/t")
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "25%")
+
+    let card: JeiSdkRecipeCard = jhk_build_sdk_card(st, 0u64, h_synth, 0u64)
+    assert card.inputs.len() == 3u64
+    assert card.input_tag_mask == 1u64
+    assert card.input_optional_mask == (1u64 << 2u64)
+    assert card.inputs[1u64].reusable
+    assert card.input_tanks.len() == 2u64
+    assert card.input_tanks[0u64].amount_mb == 1000i64
+    assert card.input_tanks[1u64].amount_mb == 250i64
+    assert card.output_tanks.len() == 2u64
+    assert card.output_tanks[0u64].amount_mb == 125i64
+    assert card.output_tanks[1u64].amount_mb == 500i64
+    assert card.outputs[1u64].chance_bps == 2500u16
+    assert card.energy_per_tick == 64i64
+    assert card.energy_unit == "J"
+
+    // Standalone `register_from_datapack_mrcp2` also ingests MRCC, Chemical (4), Fluid (2), catalyst, chance, energy.
+    let reg2: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
+    assert RecipeCategoryRegistry.register_from_datapack_mrcp2(mut reg2, raw.view_of()) == 1u32
+    let .Some(lay2) = RecipeCategoryRegistry.lookup_layout(reg2, h_synth) else { assert false; return }
+    assert lay2.is_mrcc && !lay2.is_generic
+    assert lay2.in_chem_tanks == 1u8 && lay2.out_chem_tanks == 1u8
+    assert lay2.in_fluid_tanks == 1u8 && lay2.out_fluid_tanks == 1u8
+    assert lay2.has_catalyst_slot && lay2.has_chance && lay2.has_energy_bar
+    assert RecipeCategoryRegistry.energy_unit(reg2, h_synth) == "J"
+
+    // Clearing loaded recipes clears all parallel typed SoA buffers.
+    jhk_clear_loaded_recipes(mut st)
+    assert st.recipe_metas.len() == 0u64
+    assert st.recipe_slot_hints.len() == 0u64
+    assert st.recipe_in_kinds.len() == 0u64
+    assert st.recipe_in_flags.len() == 0u64
+    assert st.recipe_out_kinds.len() == 0u64
+    assert st.recipe_out_chance_q16.len() == 0u64
+}
+
+test "mrcc_v1_legacy_no_mrcc_compact_and_signed_fallback" {
+    // 1. Legacy compact MRC2 without MRCC: Chemical (4) is still detected and payload "type" names the tab.
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(wire.MC_26_4_1)
+    let warns: Vec<str> = Vec.new<str>()
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+    assert datapack.RecipeCompiler.add_json(
+        mut rc,
+        "legacy:gas/split",
+        r#"{"type":"legacy:gas_splitter","chemical_input":{"chemical":"legacy:steam","amount":200},"chemical_output":{"chemical":"legacy:oxygen","amount":100}}"#,
+        no_mods, no_mtag, mut warns,
+    )
+    let compact: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+    let reg_c: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
+    assert RecipeCategoryRegistry.register_from_datapack_mrcp2(mut reg_c, compact.view_of()) == 1u32
+    let h_split: u64 = recipe_type_hash("legacy:gas_splitter")
+    let .Some(ci) = RecipeCategoryRegistry.lookup_index(reg_c, h_split) else { assert false; return }
+    assert reg_c.layouts[ci.to_u64()].is_generic
+    assert !reg_c.layouts[ci.to_u64()].is_mrcc
+    assert reg_c.layouts[ci.to_u64()].in_chem_tanks == 1u8
+    assert reg_c.layouts[ci.to_u64()].out_chem_tanks == 1u8
+    assert reg_c.layouts[ci.to_u64()].kind == .Chemical
+    assert reg_c.specs[ci.to_u64()].title == "Legacy: Gas Splitter"
+    assert RecipeCategoryRegistry.energy_unit(reg_c, h_split) == "FE"
+
+    // 2. Signed MRCP v2 blob retains catalog-based fluid/chemical fallback when !is_compact.
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    let k_water: u64 = jcatt_reg_item(mut st, content.RES_KIND_FLUID, "minecraft", "water", "Water")
+    let k_h2: u64 = jcatt_reg_item(mut st, content.RES_KIND_CHEMICAL, "legacy", "hydrogen", "Hydrogen")
+    let h_signed: u64 = recipe_type_hash("legacy:electrolysis")
+    let rb: craft.MrcpBuilder = craft.MrcpBuilder.new()
+    let ins: [craft.MrcpIngredient; 1] = [craft.MrcpIngredient.from_ingredient(craft.Ingredient.item(k_water, 500i64), 0u8, 0u64)]
+    let outs: [craft.Output; 1] = [craft.Output.guaranteed(k_h2, 250i64)]
+    let _: u32 = craft.MrcpBuilder.add_recipe_raw(
+        mut rb, 1u32, craft.MRCP_TYPE_PROCESSING, 99u32, 40u32, 800i64, 0i16,
+        0u32, h_signed, ins, outs, "legacy:electrolysis/water",
+    )
+    let signed: Vec<u8> = craft.MrcpBuilder.finish(move rb)
+    assert jei_load_mrcp(mut st, signed.view_of()) is .Ok(1u32)
+    let .Some(slay) = RecipeCategoryRegistry.lookup_layout(st.categories, h_signed) else { assert false; return }
+    assert slay.in_fluid_tanks == 1u8
+    assert slay.out_chem_tanks == 1u8
+    assert slay.kind == .Chemical
+    assert !st.recipe_metas[0u64].is_compact
+    assert st.recipe_metas[0u64].recipe_id_hash == 0u64
+    assert !st.recipe_metas[0u64].energy_per_tick
+    assert jei_open_recipes_for(mut st, k_h2)
+    assert st.recipe_modal.input_tank.amount_mb == 500i64
+    assert st.recipe_modal.output_tank.amount_mb == 250i64
+    assert jmrcc_has_badge(st.recipe_modal.badges.view_of(), "800 FE")
+}

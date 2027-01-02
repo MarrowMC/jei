@@ -581,8 +581,10 @@ pub struct JeiSdkRecipeCard {
     pub energy_cost: i64
     /// Energy bar capacity in Forge Energy (`0` defaults to `energy_cost`).
     pub energy_cap: i64
-    /// Forge Energy consumption rate in FE/t (`> 0` shows `"N FE/t"` badge).
+    /// Energy consumption rate per tick (`> 0` shows `"N <unit>/t"` badge).
     pub energy_per_tick: i64
+    /// Optional display-only energy unit label (`""` defaults to `"FE"`).
+    pub energy_unit: str
     /// `true` when this exact recipe is currently bookmarked (tints card and icon).
     pub is_bookmarked: bool
     /// `true` to show the per-recipe `[+]` transfer button.
@@ -599,6 +601,8 @@ pub struct JeiSdkRecipeCard {
     pub flash_missing_inputs: bool
     /// Bitmask of tag-backed input slot indices (`bit i == 1` renders `IconTagBadge`).
     pub input_tag_mask: u64
+    /// Bitmask of optional input slot indices (`bit i == 1` marks `inputs[i]` as optional).
+    pub input_optional_mask: u64
     /// Input ingredient slots (and tag members for `TagInformation`).
     pub inputs: Vec<JeiRecipeSlot>
     /// Optional canonical `"namespace:path"` IDs parallel to `inputs` for `ItemView` icon lookup.
@@ -640,6 +644,7 @@ pub fn JeiSdkRecipeCard.new(recipe_id: u32, layout: JeiSdkRecipeLayout) -> JeiSd
         energy_cost: 0i64,
         energy_cap: 0i64,
         energy_per_tick: 0i64,
+        energy_unit: "",
         is_bookmarked: false,
         transfer_visible: true,
         transfer_enabled: true,
@@ -648,6 +653,7 @@ pub fn JeiSdkRecipeCard.new(recipe_id: u32, layout: JeiSdkRecipeLayout) -> JeiSd
         missing_input_mask: 0u64,
         flash_missing_inputs: false,
         input_tag_mask: 0u64,
+        input_optional_mask: 0u64,
         inputs: Vec.new<JeiRecipeSlot>(),
         input_ids: Vec.new<str>(),
         outputs: Vec.new<JeiRecipeSlot>(),
@@ -788,6 +794,9 @@ pub fn JeiSdkRecipeModalView.from_legacy(v: JeiRecipeModalView) -> JeiSdkRecipeM
     card.experience_x1000 = v.experience_x1000
     card.energy_cost = v.energy_cost
     card.energy_cap = v.energy_cap
+    card.energy_per_tick = if v.energy_per_tick && v.energy_cost > 0i64 { v.energy_cost } else { 0i64 }
+    card.energy_unit = v.energy_unit.clone()
+    card.input_optional_mask = v.input_optional_mask
     card.is_bookmarked = v.is_bookmarked || v.is_favorite
     card.transfer_enabled = v.transfer_enabled
     card.transfer_missing = v.transfer_missing
@@ -2931,7 +2940,7 @@ priv fn jsdk_card_canvas_size(card: JeiSdkRecipeCard) -> (f32, f32) {
             (w, h)
         },
         .None => {
-            let has_e: bool = card.energy_cost > 0i64 || card.energy_cap > 0i64
+            let has_e: bool = card.energy_cost > 0i64 || card.energy_cap > 0i64 || card.energy_per_tick > 0i64
             let auto: AutoCategoryLayout = compute_auto_category_layout(
                 card.inputs.len().to_u16(),
                 card.outputs.len().to_u16(),
@@ -3096,6 +3105,7 @@ priv fn jsdk_draw_recipe_slot(
     reg_id: str,
     bg: JeiSlotBg,
     is_tag: bool,
+    is_optional: bool,
     frame_r: marrow.Rect,
     icon_r: marrow.Rect,
     mod_name: str,
@@ -3123,6 +3133,10 @@ priv fn jsdk_draw_recipe_slot(
     if rs.reusable && rs.key != 0u64 {
         jsdk_draw_text("", "NC", icon_r.x, icon_r.y, JSDK_NC_TEXT, true)
     }
+    if is_optional && rs.key != 0u64 {
+        let qx: f32 = if rs.reusable { icon_r.x + 10.0f32 } else { icon_r.x }
+        jsdk_draw_text("", "?", qx, icon_r.y, 0xAAAAAAFFu32, true)
+    }
     if rs.chance_bps > 0u16 && rs.chance_bps < 10000u16 && rs.key != 0u64 {
         jsdk_draw_text("", jsdk_fmt_chance_bps(rs.chance_bps), icon_r.x, icon_r.y + 8.0f32, 0xFFFF55FFu32, true)
     }
@@ -3138,6 +3152,9 @@ priv fn jsdk_draw_recipe_slot(
         }
         if rs.reusable {
             tt.lines.push("Not consumed")
+        }
+        if is_optional {
+            tt.lines.push("Optional")
         }
         if is_tag {
             tt.lines.push("Accepts any item in tag")
@@ -3235,7 +3252,7 @@ priv fn jsdk_draw_recipe_card(
                     }
                     let out_rid: str = if out_i < card.output_ids.len() { card.output_ids[out_i] } else { "" }
                     jsdk_draw_recipe_slot(
-                        th, "jei.recipe.c${card_idx}.out.${out_i}", rs, out_rid, ss.bg, false, fr, ir,
+                        th, "jei.recipe.c${card_idx}.out.${out_i}", rs, out_rid, ss.bg, false, false, fr, ir,
                         card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
                     )
                     out_i += 1u64
@@ -3255,8 +3272,9 @@ priv fn jsdk_draw_recipe_card(
                     }
                     let in_rid: str = if map_idx < card.input_ids.len() { card.input_ids[map_idx] } else { "" }
                     let is_tag: bool = map_idx < 64u64 && ((card.input_tag_mask >> map_idx) & 1u64) != 0u64
+                    let is_opt: bool = map_idx < 64u64 && ((card.input_optional_mask >> map_idx) & 1u64) != 0u64
                     jsdk_draw_recipe_slot(
-                        th, "jei.recipe.c${card_idx}.in.${in_i}", rs, in_rid, ss.bg, is_tag, fr, ir,
+                        th, "jei.recipe.c${card_idx}.in.${in_i}", rs, in_rid, ss.bg, is_tag, is_opt, fr, ir,
                         card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
                     )
                     if in_drawn < 16u64 {
@@ -3324,7 +3342,7 @@ priv fn jsdk_draw_recipe_card(
                 let sy: f32 = oy + 20.0f32 + row.to_f32() * 18.0f32
                 let tag_rid: str = if ti < card.input_ids.len() { card.input_ids[ti] } else { "" }
                 jsdk_draw_recipe_slot(
-                    th, "jei.recipe.c${card_idx}.tag.${ti}", card.inputs[ti], tag_rid, .Standard, false,
+                    th, "jei.recipe.c${card_idx}.tag.${ti}", card.inputs[ti], tag_rid, .Standard, false, false,
                     marrow.rect(sx, sy, 18.0f32, 18.0f32), marrow.rect(sx + 1.0f32, sy + 1.0f32, 16.0f32, 16.0f32),
                     card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
                 )
@@ -3332,8 +3350,8 @@ priv fn jsdk_draw_recipe_card(
             }
         }
     } else {
-        // Generic machine layout with multi-tank fluid/chemical gauges + FE bar
-        let has_e: bool = card.energy_cost > 0i64 || card.energy_cap > 0i64
+        // Generic machine layout with multi-tank fluid/chemical gauges + energy bar
+        let has_e: bool = card.energy_cost > 0i64 || card.energy_cap > 0i64 || card.energy_per_tick > 0i64
         let auto: AutoCategoryLayout = compute_auto_category_layout(
             card.inputs.len().to_u16(),
             card.outputs.len().to_u16(),
@@ -3341,9 +3359,10 @@ priv fn jsdk_draw_recipe_card(
         )
         let cur_x: f32 = ox
         if has_e {
-            let ecap: i64 = if card.energy_cap > 0i64 { card.energy_cap } else { card.energy_cost }
+            let eval: i64 = if card.energy_cost > 0i64 { card.energy_cost } else { card.energy_per_tick }
+            let ecap: i64 = if card.energy_cap > 0i64 { card.energy_cap } else { eval }
             kit_vanilla.mc_energy_bar_sdk(
-                th, "jei.recipe.c${card_idx}.energy", card.energy_cost, ecap,
+                th, "jei.recipe.c${card_idx}.energy", eval, ecap,
                 marrow.rect(cur_x, oy, JSDK_ENERGY_W, JSDK_ENERGY_H),
             )
             cur_x += JSDK_ENERGY_W + JSDK_TANK_GAP
@@ -3372,9 +3391,10 @@ priv fn jsdk_draw_recipe_card(
             let fr: marrow.Rect = marrow.rect(sx, sy, 18.0f32, 18.0f32)
             let ir: marrow.Rect = marrow.rect(sx + 1.0f32, sy + 1.0f32, 16.0f32, 16.0f32)
             let is_tag: bool = ii < 64u64 && ((card.input_tag_mask >> ii) & 1u64) != 0u64
+            let is_opt: bool = ii < 64u64 && ((card.input_optional_mask >> ii) & 1u64) != 0u64
             let gin_rid: str = if ii < card.input_ids.len() { card.input_ids[ii] } else { "" }
             jsdk_draw_recipe_slot(
-                th, "jei.recipe.c${card_idx}.in.${ii}", card.inputs[ii], gin_rid, .Standard, is_tag, fr, ir,
+                th, "jei.recipe.c${card_idx}.in.${ii}", card.inputs[ii], gin_rid, .Standard, is_tag, is_opt, fr, ir,
                 card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
             )
             if in_drawn < 16u64 {
@@ -3407,7 +3427,7 @@ priv fn jsdk_draw_recipe_card(
             let sy: f32 = out_y + row.to_f32() * 18.0f32
             let gout_rid: str = if oi < card.output_ids.len() { card.output_ids[oi] } else { "" }
             jsdk_draw_recipe_slot(
-                th, "jei.recipe.c${card_idx}.out.${oi}", card.outputs[oi], gout_rid, .Standard, false,
+                th, "jei.recipe.c${card_idx}.out.${oi}", card.outputs[oi], gout_rid, .Standard, false, false,
                 marrow.rect(sx, sy, 18.0f32, 18.0f32), marrow.rect(sx + 1.0f32, sy + 1.0f32, 16.0f32, 16.0f32),
                 card.mod_name, card.recipe_id_str, show_adv, cat_hash, card.recipe_id, mut act, mut tt,
             )
@@ -3450,14 +3470,19 @@ priv fn jsdk_draw_recipe_card(
         let bx: f32 = ox
         let by: f32 = oy + canvas_h + 2.0f32
         let bmax_x: f32 = ox + canvas_w
+        let eunit: str = if card.energy_unit.len() > 0u64 { card.energy_unit } else { "FE" }
         if card.energy_per_tick > 0i64 {
-            let s: str = "${text.format_compact_count(card.energy_per_tick)} FE/t"
+            let s: str = "${text.format_compact_count(card.energy_per_tick)} ${eunit}/t"
             let sw: f32 = jsdk_measure(s) + 4.0f32
             jsdk_fill_rect(marrow.rect(bx, by, sw, 9.0f32), JSDK_BADGE_BG)
             jsdk_draw_text("", s, bx + 2.0f32, by, 0xFFAA00FFu32, true)
             bx += sw + 2.0f32
         } else if card.energy_cost > 0i64 {
-            let s: str = text.format_energy_fe(card.energy_cost)
+            let s: str = if eunit == "FE" {
+                text.format_energy_fe(card.energy_cost)
+            } else {
+                "${text.format_compact_count(card.energy_cost)} ${eunit}"
+            }
             let sw: f32 = jsdk_measure(s) + 4.0f32
             jsdk_fill_rect(marrow.rect(bx, by, sw, 9.0f32), JSDK_BADGE_BG)
             jsdk_draw_text("", s, bx + 2.0f32, by, 0xFFAA00FFu32, true)

@@ -674,7 +674,7 @@ test "jsdkt_inventory_highlight_and_composite_hud" {
 }
 
 priv layer JsdktNoSpriteUi(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>): marrow.Ui needs { marrow.Ui } {
-    fn sprite(_sprite_key: u64, _src: marrow.Rect, _dst: marrow.Rect, _tint: u32) -> bool {
+    fn sprite(_sprite_key: u64, _src: marrow.Rect, _dst: marrow.Rect, _tint: u32, _transform: u8) -> bool {
         false
     }
     ..

@@ -147,6 +147,14 @@ pub struct JeiRuntimeState {
     pub recipe_metas: Vec<RecipeMeta>
     /// Flat per-ingredient `slot_idx` hint buffer referenced by `RecipeMeta.slot_hint_off`.
     pub recipe_slot_hints: Vec<u8>
+    /// Flat per-ingredient `craft.MrcpResourceKind` wire code buffer parallel to `recipe_slot_hints`.
+    pub recipe_in_kinds: Vec<u8>
+    /// Flat per-ingredient `JEI_IN_FLAG_*` bitmask buffer parallel to `recipe_slot_hints`.
+    pub recipe_in_flags: Vec<u8>
+    /// Flat per-output `craft.MrcpResourceKind` wire code buffer referenced by `RecipeMeta.out_meta_off`.
+    pub recipe_out_kinds: Vec<u8>
+    /// Flat per-output raw `chance_q16` (`0..=65535`) buffer referenced by `RecipeMeta.out_meta_off`.
+    pub recipe_out_chance_q16: Vec<u16>
     /// Registered dynamic `[+]` recipe-transfer handlers keyed by `screen_id`.
     pub transfer_handlers: Vec<TransferHandlerSpec>
     /// Canonical `xxh64("<ns>:<type>", 0)` hash of the currently selected modal category tab.
@@ -232,6 +240,10 @@ pub fn JeiRuntimeState.new() -> JeiRuntimeState {
         categories: RecipeCategoryRegistry.new()
         recipe_metas: Vec.new<RecipeMeta>()
         recipe_slot_hints: Vec.new<u8>()
+        recipe_in_kinds: Vec.new<u8>()
+        recipe_in_flags: Vec.new<u8>()
+        recipe_out_kinds: Vec.new<u8>()
+        recipe_out_chance_q16: Vec.new<u16>()
         transfer_handlers: Vec.new<TransferHandlerSpec>()
         active_category_hash: 0u64
         catalog_tabs: Vec.new<str>()
@@ -256,6 +268,104 @@ pub fn jei_canonical_key(kind: u8, ns: str, path: str) -> content.CanonicalKey {
 /// Returns the canonical 64-bit wire identifier `xxh64("ns:path", 0)` for `(ns, path)`.
 pub fn jei_canonical_id(ns: str, path: str) -> u64 {
     content.canonical_item_hash(ns, path)
+}
+
+priv fn jh_mrcp_code_to_res_kind(st: JeiRuntimeState, code: u8, fallback_key: u64) -> u8 {
+    if code == 2u8 {
+        content.RES_KIND_FLUID
+    } else if code == 4u8 {
+        content.RES_KIND_CHEMICAL
+    } else if code == JEI_MRCP_KIND_UNSET {
+        jei_catalog_kind(st, fallback_key)
+    } else {
+        content.RES_KIND_ITEM
+    }
+}
+
+/// Resolves `(content.RES_KIND_*, is_catalyst, is_optional)` for ingredient `ii` of a recipe,
+/// preferring typed compact `MRC2` metadata and falling back to catalog lookup on signed blobs.
+@budget(max_heap_allocs: 0)
+pub fn jei_recipe_input_meta(
+    st: JeiRuntimeState,
+    meta: RecipeMeta,
+    def_in_len: u16,
+    ii: u64,
+    ing: craft.Ingredient,
+) -> (u8, bool, bool) {
+    let off: u64 = meta.slot_hint_off.to_u64()
+    let len: u64 = meta.slot_hint_len.to_u64()
+    let slot_pos: u64 = len
+    if def_in_len == meta.slot_hint_len && ii < len {
+        slot_pos = ii
+    } else if len > 0u64 && ing.slot < 255u16 {
+        let want: u8 = ing.slot.to_u8()
+        let si: u64 = 0u64
+        while si < len && off + si < st.recipe_slot_hints.len() {
+            if st.recipe_slot_hints[off + si] == want {
+                slot_pos = si
+                break
+            }
+            si += 1u64
+        }
+    }
+    let raw_kind: u8 = if slot_pos < len && off + slot_pos < st.recipe_in_kinds.len() {
+        st.recipe_in_kinds[off + slot_pos]
+    } else {
+        JEI_MRCP_KIND_UNSET
+    }
+    let flags: u8 = if slot_pos < len && off + slot_pos < st.recipe_in_flags.len() {
+        st.recipe_in_flags[off + slot_pos]
+    } else {
+        0u8
+    }
+    let res_kind: u8 = if meta.is_compact {
+        jh_mrcp_code_to_res_kind(st, raw_kind, ing.key_or_tag)
+    } else if ing.is_tag {
+        content.RES_KIND_ITEM
+    } else {
+        jei_catalog_kind(st, ing.key_or_tag)
+    }
+    let is_cat: bool = ing.reusable || (flags & JEI_IN_FLAG_CATALYST) != 0u8
+    let is_opt: bool = (flags & JEI_IN_FLAG_OPTIONAL) != 0u8
+    (res_kind, is_cat, is_opt)
+}
+
+/// Resolves `(content.RES_KIND_*, chance_bps, chance_q16)` for output `oi` of a recipe,
+/// preferring typed compact `MRC2` metadata and falling back to catalog lookup on signed blobs.
+@budget(max_heap_allocs: 0)
+pub fn jei_recipe_output_meta(
+    st: JeiRuntimeState,
+    meta: RecipeMeta,
+    oi: u64,
+    out_s: craft.Output,
+) -> (u8, u16, u16) {
+    let off: u64 = meta.out_meta_off.to_u64()
+    let len: u64 = meta.out_meta_len.to_u64()
+    let raw_kind: u8 = if oi < len && off + oi < st.recipe_out_kinds.len() {
+        st.recipe_out_kinds[off + oi]
+    } else {
+        JEI_MRCP_KIND_UNSET
+    }
+    let q16: u16 = if oi < len && off + oi < st.recipe_out_chance_q16.len() {
+        st.recipe_out_chance_q16[off + oi]
+    } else if out_s.chance_bps >= craft.CHANCE_FULL_BPS {
+        datapack.CHANCE_FULL_Q16
+    } else {
+        0u16
+    }
+    let res_kind: u8 = if meta.is_compact {
+        jh_mrcp_code_to_res_kind(st, raw_kind, out_s.key)
+    } else {
+        jei_catalog_kind(st, out_s.key)
+    }
+    let bps: u16 = if out_s.chance_bps > 0u16 {
+        out_s.chance_bps
+    } else if q16 > 0u16 {
+        chance_q16_to_bps(q16)
+    } else {
+        0u16
+    }
+    (res_kind, bps, q16)
 }
 
 /// Returns the `content.RES_KIND_*` discriminant recorded for canonical `id_hash`,
@@ -868,6 +978,9 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
     st.tag_cycle_step = st.last_now_ms / TAG_CYCLE_INTERVAL_MS
     st.recipe_modal.energy_cost = 0i64
     st.recipe_modal.energy_cap = 0i64
+    st.recipe_modal.energy_per_tick = false
+    st.recipe_modal.energy_unit = ""
+    st.recipe_modal.input_optional_mask = 0u64
     st.recipe_modal.process_ticks = 0u32
     st.recipe_modal.experience_x1000 = 0u32
     st.recipe_modal.active_category_hash = 0u64
@@ -890,8 +1003,11 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
         let canon_hash: u64 = recipe_category_hash_at(st.categories, st.recipes, st.recipe_metas.view_of(), active_ridx)
         st.active_category_hash = canon_hash
         st.recipe_modal.active_category_hash = canon_hash
+        let eunit: str = RecipeCategoryRegistry.energy_unit(st.categories, canon_hash)
         st.recipe_modal.process_ticks = def.duration_ticks
         st.recipe_modal.energy_cost = def.energy_cost
+        st.recipe_modal.energy_per_tick = meta.energy_per_tick
+        st.recipe_modal.energy_unit = eunit.clone()
         st.recipe_modal.experience_x1000 = meta.experience_x1000
         st.recipe_modal.is_favorite = match FavoriteRecipes.get(st.favorites, target_key) {
             .Some(fav_id) => fav_id == def.id
@@ -980,6 +1096,7 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
         let in_lo: u64 = def.in_off.to_u64()
         let in_len: u64 = def.in_len.to_u64()
         let has_in_tank: bool = false
+        let item_in_idx: u64 = 0u64
         let ii: u64 = 0u64
         while ii < in_len && in_lo + ii < st.recipes.ingredients.len() {
             let ing: craft.Ingredient = st.recipes.ingredients[in_lo + ii]
@@ -988,11 +1105,8 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
             } else {
                 ing.key_or_tag
             }
-            let ikind: u8 = if ing.is_tag {
-                content.RES_KIND_ITEM
-            } else {
-                jei_catalog_kind(st, ing.key_or_tag)
-            }
+            let (ikind, is_cat, is_opt): (u8, bool, bool) =
+                jei_recipe_input_meta(st, meta, def.in_len, ii, ing)
             let lbl: str = if ing.is_tag {
                 let resolved_lbl: str = jh_item_label(st.catalog, disp_key)
                 if resolved_lbl.len() > 0u64 { resolved_lbl } else { "#tag" }
@@ -1003,7 +1117,7 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
                 key: disp_key
                 label: lbl.clone()
                 count: ing.count
-                reusable: ing.reusable
+                reusable: is_cat
                 chance_bps: craft.CHANCE_FULL_BPS
             }
             all_ins.push(move slot_copy)
@@ -1019,13 +1133,17 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
                     }
                 }
             } else {
+                if is_opt && item_in_idx < 64u64 {
+                    st.recipe_modal.input_optional_mask = st.recipe_modal.input_optional_mask | (1u64 << item_in_idx)
+                }
                 st.recipe_modal.inputs.push(JeiRecipeSlot {
                     key: disp_key
                     label: move lbl
                     count: ing.count
-                    reusable: ing.reusable
+                    reusable: is_cat
                     chance_bps: craft.CHANCE_FULL_BPS
                 })
+                item_in_idx += 1u64
             }
             ii += 1u64
         }
@@ -1078,6 +1196,7 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
                         py += 1u8
                     }
                     st.recipe_modal.inputs = move shaped_slots
+                    st.recipe_modal.input_optional_mask = 0u64
                 }
             }
         }
@@ -1090,14 +1209,14 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
         let oi: u64 = 0u64
         while oi < out_len && out_lo + oi < st.recipes.outputs.len() {
             let out_s: craft.Output = st.recipes.outputs[out_lo + oi]
-            let okind: u8 = jei_catalog_kind(st, out_s.key)
+            let (okind, obps, _): (u8, u16, u16) = jei_recipe_output_meta(st, meta, oi, out_s)
             let olbl: str = jh_item_label(st.catalog, out_s.key)
             all_outs.push(JeiRecipeSlot {
                 key: out_s.key
                 label: olbl.clone()
                 count: out_s.count
                 reusable: false
-                chance_bps: out_s.chance_bps
+                chance_bps: obps
             })
             out_kinds.push(okind)
             if okind == content.RES_KIND_FLUID || okind == content.RES_KIND_CHEMICAL {
@@ -1116,14 +1235,16 @@ priv fn jh_sync_recipe_modal(mut st: JeiRuntimeState) {
                     label: move olbl
                     count: out_s.count
                     reusable: false
-                    chance_bps: out_s.chance_bps
+                    chance_bps: obps
                 })
             }
             oi += 1u64
         }
 
-        let badges: RecipeBadges = build_recipe_badges(
+        let badges: RecipeBadges = build_recipe_badges_with_energy(
             def.energy_cost,
+            eunit,
+            meta.energy_per_tick,
             def.duration_ticks,
             meta.experience_x1000,
             all_ins.view_of(),
@@ -3793,10 +3914,15 @@ priv fn jh_sync_recipe_patterns_len(mut st: JeiRuntimeState) {
         let rtype: u8 = craft.mrcp_type_from_recipe_kind(def.kind)
         st.recipe_metas.push(RecipeMeta {
             cat_hash: resolve_recipe_type_hash(0u64, rtype, def.machine_type, def.kind)
+            recipe_id_hash: 0u64
             recipe_type: rtype
+            energy_per_tick: false
+            is_compact: false
             experience_x1000: 0u32
             slot_hint_off: 0u32
             slot_hint_len: 0u16
+            out_meta_off: 0u32
+            out_meta_len: 0u16
         })
     }
 }
@@ -4258,6 +4384,7 @@ pub fn jei_load_mrcp(mut st: JeiRuntimeState, mrcp_raw: [u8]) -> Result<u32, cra
     if st.mloc_raw.len() > 0u64 {
         let _: u32 = RecipeCategoryRegistry.localize_generic_from_mloc(mut st.categories, st.mloc_raw.view_of(), st.locale)
     }
+    let is_compact: bool = craft.MrcpView.is_compact(view)
     let cnt: u32 = craft.MrcpView.recipe_count(view)
     let ri: u32 = 0u32
     while ri < cnt {
@@ -4266,20 +4393,46 @@ pub fn jei_load_mrcp(mut st: JeiRuntimeState, mrcp_raw: [u8]) -> Result<u32, cra
             let hint_off: u32 = st.recipe_slot_hints.len().to_u32()
             let ii: u32 = 0u32
             while ii < rec.in_len.to_u32() {
-                let sidx: u8 = match craft.MrcpView.ingredient_at(view, mrcp_raw, rec.in_off + ii) {
-                    .Some(ing) => ing.slot_idx
-                    .None => craft.MRCP_SLOT_ANY
-                }
+                let (sidx, kcode, iflags): (u8, u8, u8) =
+                    match craft.MrcpView.ingredient_alt_typed_at(view, mrcp_raw, rec.in_off + ii, 0u16) {
+                        .Some(ing) => {
+                            let fl: u8 = (if ing.is_catalyst { JEI_IN_FLAG_CATALYST } else { 0u8 })
+                                | (if ing.is_optional { JEI_IN_FLAG_OPTIONAL } else { 0u8 })
+                            (ing.slot_idx, craft.mrcp_resource_kind_code(ing.kind), fl)
+                        }
+                        .None => (craft.MRCP_SLOT_ANY, JEI_MRCP_KIND_UNSET, 0u8)
+                    }
                 st.recipe_slot_hints.push(sidx)
+                st.recipe_in_kinds.push(kcode)
+                st.recipe_in_flags.push(iflags)
                 ii += 1u32
             }
+            let out_off: u32 = st.recipe_out_kinds.len().to_u32()
+            let oi: u32 = 0u32
+            while oi < rec.out_len.to_u32() {
+                let (okcode, oq16): (u8, u16) =
+                    match craft.MrcpView.output_typed_at(view, mrcp_raw, rec.out_off + oi) {
+                        .Some(o) => (craft.mrcp_resource_kind_code(o.kind), o.chance_q16)
+                        .None => (JEI_MRCP_KIND_UNSET, 0u16)
+                    }
+                st.recipe_out_kinds.push(okcode)
+                st.recipe_out_chance_q16.push(oq16)
+                oi += 1u32
+            }
             let th: u64 = resolve_recipe_type_hash(rec.cat_hash, rec.recipe_type, rec.machine_type, rec.kind)
+            let rid_hash: u64 = craft.MrcpView.recipe_id_hash(view, mrcp_raw, ri) ?? 0u64
+            let per_tick: bool = craft.MrcpView.recipe_is_energy_per_tick(view, mrcp_raw, ri)
             st.recipe_metas.push(RecipeMeta {
                 cat_hash: RecipeCategoryRegistry.canonical_type_hash(st.categories, th)
+                recipe_id_hash: rid_hash
                 recipe_type: rec.recipe_type
+                energy_per_tick: per_tick
+                is_compact: is_compact
                 experience_x1000: rec.experience_x1000
                 slot_hint_off: hint_off
                 slot_hint_len: rec.in_len
+                out_meta_off: out_off
+                out_meta_len: rec.out_len
             })
         } else {
             st.recipe_metas.push(RecipeMeta.empty())

@@ -2334,6 +2334,10 @@ priv fn jhk_clear_loaded_recipes(mut st: JeiRuntimeState) {
     st.recipe_patterns.clear()
     st.recipe_metas.clear()
     st.recipe_slot_hints.clear()
+    st.recipe_in_kinds.clear()
+    st.recipe_in_flags.clear()
+    st.recipe_out_kinds.clear()
+    st.recipe_out_chance_q16.clear()
     st.mrcp_raw.clear()
     st.categories = RecipeCategoryRegistry.new_extended()
 }
@@ -4284,7 +4288,17 @@ priv fn jhk_localize_generic_categories_from_assets(
     let i: u64 = 0u64
     let n: u64 = reg.specs.len()
     while i < n {
-        if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
+        if reg.specs[i].title_key.len() > 0u64 {
+            let ln: u32 = marrow.Assets.localize(content.id_hash_full(reg.specs[i].title_key), mut lbuf)
+            if ln > 0u32 {
+                let cap: u64 = if ln.to_u64() > 256u64 { 256u64 } else { ln.to_u64() }
+                if std.bytes.is_valid_utf8(lbuf[0u64..cap]) {
+                    let val: str = std.text.from_utf8_lossy(lbuf[0u64..cap])
+                    reg.specs[i].short_label = jcat_short_from_title(val)
+                    reg.specs[i].title = move val
+                }
+            }
+        } else if i < reg.layouts.len() && reg.layouts[i].is_generic && !jcat_is_hex_fallback_id(reg.specs[i].id) {
             let keys: Vec<str> = jcat_category_lang_keys(reg.specs[i].id)
             let ki: u64 = 0u64
             while ki < keys.len() {
@@ -8161,9 +8175,12 @@ priv fn jhk_build_sdk_card(
     }
     card.category = jh_recipe_kind_to_gui_cat(def.kind)
     card.shapeless = def.kind == craft.RecipeKind.Shapeless
+    let eunit: str = RecipeCategoryRegistry.energy_unit(st.categories, canon_hash)
     card.process_ticks = def.duration_ticks
     card.energy_cost = def.energy_cost
     card.energy_cap = if def.energy_cost > 0i64 && has_ebar { def.energy_cost } else { 0i64 }
+    card.energy_per_tick = if meta.energy_per_tick && def.energy_cost > 0i64 { def.energy_cost } else { 0i64 }
+    card.energy_unit = eunit.clone()
     card.experience_x1000 = meta.experience_x1000
     if sdk_lay == .Anvil {
         card.anvil_cost_levels = meta.experience_x1000 / 1000u32
@@ -8188,7 +8205,13 @@ priv fn jhk_build_sdk_card(
     while ii < in_len && in_lo + ii < st.recipes.ingredients.len() {
         let ing: craft.Ingredient = st.recipes.ingredients[in_lo + ii]
         let (disp_key, eff_is_tag): (u64, bool) = jhk_resolve_ingredient_display_key(st, ing)
-        let ikind: u8 = jei_catalog_kind(st, disp_key)
+        let (meta_kind, is_cat, is_opt): (u8, bool, bool) =
+            jei_recipe_input_meta(st, meta, def.in_len, ii, ing)
+        let ikind: u8 = if meta.is_compact {
+            meta_kind
+        } else {
+            jei_catalog_kind(st, disp_key)
+        }
         let lbl: str = if eff_is_tag {
             let rl: str = jh_item_label(st.catalog, disp_key)
             if rl.len() > 0u64 { rl } else { "#tag" }
@@ -8199,7 +8222,7 @@ priv fn jhk_build_sdk_card(
             key: disp_key
             label: lbl.clone()
             count: ing.count
-            reusable: ing.reusable
+            reusable: is_cat
             chance_bps: craft.CHANCE_FULL_BPS
         })
         in_kinds.push(ikind)
@@ -8216,11 +8239,14 @@ priv fn jhk_build_sdk_card(
             if eff_is_tag && item_slot_idx < 64u64 {
                 card.input_tag_mask = card.input_tag_mask | (1u64 << item_slot_idx)
             }
+            if is_opt && item_slot_idx < 64u64 {
+                card.input_optional_mask = card.input_optional_mask | (1u64 << item_slot_idx)
+            }
             card.inputs.push(JeiRecipeSlot {
                 key: disp_key
                 label: move lbl
                 count: ing.count
-                reusable: ing.reusable
+                reusable: is_cat
                 chance_bps: craft.CHANCE_FULL_BPS
             })
             item_slot_idx += 1u64
@@ -8275,6 +8301,7 @@ priv fn jhk_build_sdk_card(
                 }
                 card.inputs = move shaped
                 card.input_tag_mask = tmask
+                card.input_optional_mask = 0u64
             }
         }
     }
@@ -8286,17 +8313,17 @@ priv fn jhk_build_sdk_card(
     let oi: u64 = 0u64
     while oi < out_len && out_lo + oi < st.recipes.outputs.len() {
         let out_s: craft.Output = st.recipes.outputs[out_lo + oi]
+        let (okind, obps, _): (u8, u16, u16) = jei_recipe_output_meta(st, meta, oi, out_s)
         if sdk_lay == .Composting && oi == 0u64 {
-            card.compost_chance_bps = out_s.chance_bps
+            card.compost_chance_bps = obps
         }
-        let okind: u8 = jei_catalog_kind(st, out_s.key)
         let olbl: str = jh_item_label(st.catalog, out_s.key)
         all_outs.push(JeiRecipeSlot {
             key: out_s.key
             label: olbl.clone()
             count: out_s.count
             reusable: false
-            chance_bps: out_s.chance_bps
+            chance_bps: obps
         })
         out_kinds.push(okind)
         if okind == content.RES_KIND_FLUID || okind == content.RES_KIND_CHEMICAL {
@@ -8314,14 +8341,16 @@ priv fn jhk_build_sdk_card(
                 label: move olbl
                 count: out_s.count
                 reusable: false
-                chance_bps: out_s.chance_bps
+                chance_bps: obps
             })
         }
         oi += 1u64
     }
 
-    let badges: RecipeBadges = build_recipe_badges(
+    let badges: RecipeBadges = build_recipe_badges_with_energy(
         def.energy_cost,
+        eunit,
+        meta.energy_per_tick,
         def.duration_ticks,
         meta.experience_x1000,
         all_ins.view_of(),
@@ -8367,7 +8396,16 @@ priv fn jhk_populate_modal_icon_ids(st: JeiRuntimeState, mut view: JeiSdkRecipeM
     let tids: Vec<str> = Vec.with_capacity<str>(tn)
     let ti: u64 = 0u64
     while ti < tn {
-        tids.push(jhk_catalog_id_for_key(st, view.category_tabs[ti].icon_key))
+        let tid: str = jhk_catalog_id_for_key(st, view.category_tabs[ti].icon_key)
+        if tid.len() == 0u64 {
+            if RecipeCategoryRegistry.lookup_index(st.categories, view.category_tabs[ti].type_hash) is .Some(cidx) {
+                let cu: u64 = cidx.to_u64()
+                if cu < st.categories.specs.len() && st.categories.specs[cu].icon_id.len() > 0u64 {
+                    tid = st.categories.specs[cu].icon_id.clone()
+                }
+            }
+        }
+        tids.push(move tid)
         ti += 1u64
     }
     view.tab_icon_ids = move tids
