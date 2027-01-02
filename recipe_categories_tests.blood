@@ -784,3 +784,97 @@ test "jcatt_sdk_v2_zero_arg_bmod_entry_hooks_ready" {
             | (1u64 << 27u64)
     assert JEI_MOD_HOOKS_MASK == expected_mask
 }
+
+test "issue_62_marrow_serializer_aliases_and_compact_mrcp2_names" {
+    let st: JeiRuntimeState = JeiRuntimeState.new()
+    assert RecipeCategoryRegistry.len(st.categories) == JEI_BUILTIN_CATEGORY_COUNT
+
+    // 1. Marrow and vanilla 26.x serializers alias to their canonical vanilla categories
+    //    (including marrow:custom_crafting whose folded hex8 is 17cae9d5).
+    let craft_h: u64 = recipe_type_hash("minecraft:crafting")
+    let cc_h: u64 = recipe_type_hash("marrow:custom_crafting")
+    assert ((cc_h >> 32u64) ^ cc_h).to_u32() == 0x17cae9d5u32
+    for id in [
+        "marrow:custom_crafting",
+        "marrow:crafting_shaped_exact",
+        "minecraft:crafting_transmute",
+        "minecraft:crafting_dye",
+        "minecraft:crafting_imbue",
+        "minecraft:crafting_decorated_pot",
+    ] {
+        assert RecipeCategoryRegistry.canonical_type_hash(st.categories, recipe_type_hash(id)) == craft_h
+    }
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, recipe_type_hash("marrow:tag_smelting")) == recipe_type_hash("minecraft:smelting")
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, recipe_type_hash("marrow:tag_blasting")) == recipe_type_hash("minecraft:blasting")
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, recipe_type_hash("marrow:custom_brewing")) == recipe_type_hash("minecraft:brewing")
+    assert RecipeCategoryRegistry.canonical_type_hash(st.categories, recipe_type_hash("marrow:custom_smithing")) == recipe_type_hash("minecraft:smithing_transform")
+
+    // 2. Compact MRC2 compiled from JSON preserves `"type"` in payload_arena and resolves
+    //    readable category titles instead of `Machine #<hex>` / `M#`.
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "bconstruct", "seared_brick", "Seared Brick")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "gold_ingot", "Gold Ingot")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "bconstruct", "seared_duct", "Seared Duct")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "minecraft", "carrot", "Carrot")
+    let _: u64 = jcatt_reg_item(mut st, content.RES_KIND_ITEM, "farmersdelight", "carrot_soup", "Carrot Soup")
+
+    let rc: datapack.RecipeCompiler = datapack.RecipeCompiler.new(260401u32)
+    let warns: Vec<str> = Vec.new<str>()
+    let duct_json: str = "{\"type\":\"marrow:custom_crafting\",\"pattern\":[\"C#C\"],\"key\":{\"#\":\"bconstruct:seared_brick\",\"C\":\"minecraft:gold_ingot\"},\"result\":{\"id\":\"bconstruct:seared_duct\"},\"id\":\"bconstruct:smeltery/seared/duct_retextured\"}"
+    let cook_json: str = "{\"type\":\"farmersdelight:cooking\",\"ingredients\":[\"minecraft:carrot\"],\"result\":{\"id\":\"farmersdelight:carrot_soup\"}}"
+    let no_mods: [u64; 0] = []
+    let no_mtag: [u8; 0] = []
+    assert datapack.RecipeCompiler.add_json(mut rc, "bconstruct:smeltery/seared/duct_retextured", duct_json, no_mods, no_mtag, mut warns)
+    assert datapack.RecipeCompiler.add_json(mut rc, "farmersdelight:cooking/carrot_soup", cook_json, no_mods, no_mtag, mut warns)
+    let compact: Vec<u8> = datapack.RecipeCompiler.finish(move rc)
+
+    assert jei_load_mrcp(mut st, compact.view_of()) is .Ok(2u32)
+    // Only farmersdelight:cooking is added as a generic category; marrow:custom_crafting aliases to Crafting.
+    assert RecipeCategoryRegistry.len(st.categories) == JEI_BUILTIN_CATEGORY_COUNT + 1u64
+    let h_cook: u64 = recipe_type_hash("farmersdelight:cooking")
+    let .Some(ci) = RecipeCategoryRegistry.lookup_index(st.categories, h_cook) else { assert false; return }
+    assert st.categories.specs[ci.to_u64()].id == "farmersdelight:cooking"
+    assert st.categories.specs[ci.to_u64()].title == "Farmersdelight: Cooking"
+    assert st.categories.specs[ci.to_u64()].short_label == "FC"
+    assert st.categories.specs[ci.to_u64()].mod_id == "farmersdelight"
+
+    // Standalone `register_from_datapack_mrcp2` also reads `"type"` from compact payload.
+    let reg2: RecipeCategoryRegistry = RecipeCategoryRegistry.new()
+    assert RecipeCategoryRegistry.register_from_datapack_mrcp2(mut reg2, compact.view_of()) == 1u32
+    let .Some(c2) = RecipeCategoryRegistry.lookup_index(reg2, h_cook) else { assert false; return }
+    assert reg2.specs[c2.to_u64()].title == "Farmersdelight: Cooking"
+
+    // 3. MLOC2 translation overrides the derived generic title and short label.
+    let mb: text.Mloc2Builder = text.Mloc2Builder.new()
+    text.Mloc2Builder.add(mut mb, "en_us", "farmersdelight.jei.cooking", "Cooking Pot")
+    let mloc: Vec<u8> = text.Mloc2Builder.finish(move mb)
+    assert jei_load_mloc2(mut st, mloc.view_of(), "en_us")
+    assert st.categories.specs[ci.to_u64()].title == "Cooking Pot"
+    assert st.categories.specs[ci.to_u64()].short_label == "CP"
+
+    // 4. Later recipe with a readable hint upgrades an earlier anonymous hex fallback,
+    //    and a truly anonymous fallback never gets an `M#` tab label.
+    let h_late: u64 = recipe_type_hash("acme:crushing")
+    let h_anon: u64 = recipe_type_hash("mystery:unknown_box")
+    let feats: GenericCategoryFeatures = GenericCategoryFeatures {
+        has_energy: false, has_fluid_in: false, has_fluid_out: false,
+        has_chem_in: false, has_chem_out: false, has_xp: false, has_chance: false,
+    }
+    let (li, _) = RecipeCategoryRegistry.ensure_generic_category(mut st.categories, h_late, "", 1u16, 1u16, feats)
+    assert st.categories.specs[li.to_u64()].title.starts_with("Machine #")
+    assert st.categories.specs[li.to_u64()].short_label == "Ma"
+    let _ = RecipeCategoryRegistry.ensure_generic_category(mut st.categories, h_late, "acme:crushing/ore", 1u16, 1u16, feats)
+    assert st.categories.specs[li.to_u64()].title == "Acme: Crushing"
+    assert st.categories.specs[li.to_u64()].short_label == "AC"
+
+    // Bare recipe name whose hash != type_hash is NOT mistaken for the category type.
+    let (ai, _) = RecipeCategoryRegistry.ensure_generic_category(mut st.categories, h_anon, "mystery:iron_ingot", 1u16, 1u16, feats)
+    assert st.categories.specs[ai.to_u64()].id.contains(":type_")
+
+    // 5. `jei_rebuild_catalog` binds a matching workstation block registered after `jei_load_mrcp`.
+    let k_box: u64 = jcatt_reg_item(mut st, content.RES_KIND_BLOCK, "mystery", "unknown_box", "Unknown Box")
+    assert k_box == h_anon
+    jei_rebuild_catalog(mut st)
+    assert st.categories.layouts[ai.to_u64()].icon_key == k_box
+    assert st.categories.specs[ai.to_u64()].title == "Unknown Box"
+    assert st.categories.specs[ai.to_u64()].short_label == "UB"
+}

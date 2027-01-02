@@ -3944,6 +3944,7 @@ pub fn jei_rebuild_catalog(mut st: JeiRuntimeState) {
     craft.TagStore.build(mut st.tags)
     craft.RecipeIndex.build(mut st.recipes)
     jh_sync_recipe_patterns_len(mut st)
+    RecipeCategoryRegistry.refresh_generic_machines(mut st.categories, st.catalog, st.catalog_keys.view_of())
     if st.categories.dirty {
         RecipeCategoryRegistry.build(mut st.categories)
     }
@@ -4281,6 +4282,9 @@ pub fn jei_load_mrcp(mut st: JeiRuntimeState, mrcp_raw: [u8]) -> Result<u32, cra
         st.catalog,
         st.catalog_keys.view_of(),
     )
+    if st.mloc_raw.len() > 0u64 {
+        let _: u32 = RecipeCategoryRegistry.localize_generic_from_mloc(mut st.categories, st.mloc_raw.view_of(), st.locale)
+    }
     let cnt: u32 = craft.MrcpView.recipe_count(view)
     let ri: u32 = 0u32
     while ri < cnt {
@@ -4474,6 +4478,7 @@ pub fn jei_load_mloc2(mut st: JeiRuntimeState, mloc_raw: [u8], locale: str) -> b
         }
         i += 1u64
     }
+    let _: u32 = RecipeCategoryRegistry.localize_generic_from_mloc(mut st.categories, mloc_raw, eff_locale)
     true
 }
 
